@@ -17,7 +17,9 @@ than a description, and we will take it even with no fix attached.
 ```sh
 . ~/esp/esp-idf/export.sh    # test/run.sh refuses to start without IDF_PATH
 ./test/run.sh                # host unit tests, no hardware needed, seconds
-cd ui && npm install && npm run check && npm run test:unit && npm test
+cd ui && npm install && npm run check && npm run test:unit
+npx playwright install --with-deps chromium   # once per machine; see ui/tests/README.md
+npm test                                      # Playwright, builds and serves the UI itself
 ```
 
 `./test/run.sh` compiles each `test/test_native_*/` directory against the real headers in `main/`
@@ -105,10 +107,12 @@ When a HIL step fails, its exit code says which check tripped:
 Being explicit about these is the point of this document. None of them are hidden; all are
 checkable in the files cited.
 
-- **Leak detection does not run on a PR.** `hil_monitor.py` ignores the first 120 s, samples
-  `/json/tele` once a minute, needs five samples at each end, and skips the verdict entirely below
-  a 1800 s run. A 180 s PR run therefore says nothing about heap slope. Only the hourly `main`
-  push and the 4 h cron can fail on exit 8 — so a leak lands on `main` first and is caught after.
+- **Leak detection does not run on an ordinary PR.** `hil_monitor.py` ignores the first 120 s,
+  samples `/json/tele` once a minute, needs five samples at each end, and skips the verdict
+  entirely below a 1800 s run. The default 180 s PR run therefore says nothing about heap slope:
+  without a soak, a leak lands on `main` and is caught by the hourly push or the nightly cron
+  afterwards. This is the lever — a PR that could plausibly leak should be soaked (`soak/*` branch
+  or `[soak]` in the title), which runs 4 h and can fail on exit 8 like any other long run.
 - **`-cdc` variants are never flashed.** All three compile and are size-checked in CI, and no
   board in the rack runs them. A USB-console-only regression would ship.
 - **`-verbose` variants get no automatic HIL.** `.woodpecker/hil-verbose.yml` is `event: manual`
@@ -121,8 +125,12 @@ checkable in the files cited.
 - **Positioning accuracy is not tested here.** The firmware reports per-node RSSI and distance;
   trilateration and room assignment happen in
   [ESPresense-companion](https://github.com/ESPresense/ESPresense-companion). A distance-calc
-  regression is catchable by `test_native_rssi_*`; a wrong-room regression (#2220) is not, and no
-  end-to-end fixture built from a real reported trace guards it yet in either repo.
+  regression is catchable by `test_native_rssi_*` and matters more than it looks: the companion's
+  locators consume the `distance` this firmware publishes, they do not re-derive it from RSSI, so a
+  distance regression propagates straight into positioning. A wrong-room regression (#2220) is not
+  catchable here at all — a replay harness for it is in review companion-side
+  ([#1923](https://github.com/ESPresense/ESPresense-companion/pull/1923)); nothing in this repo
+  guards it.
 - **M5Stick/M5Atom and Macchina A0 have no build of their own to test.** They are board templates
   on the `esp32` build; see [PLATFORM_ROADMAP.md](PLATFORM_ROADMAP.md). `test_native_template`
   covers template parsing, not any particular board's pin map.
