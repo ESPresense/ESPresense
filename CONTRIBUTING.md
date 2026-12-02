@@ -5,6 +5,10 @@ email, or any other method with the owners of this repository before making a ch
 
 Please note we have a code of conduct, please follow it in all your interactions with the project.
 
+A PR that comes with a test gets reviewed and merged faster. [TESTING.md](./TESTING.md) covers what
+CI already checks, what it misses, and how to add a host test — it is one file in one new
+directory, with nothing to register.
+
 ## Product principles
 
 ESPresense is a passive presence and positioning node. Check a feature against these before
