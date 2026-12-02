@@ -13,7 +13,15 @@ cc -c test/unity_stubs.c -o "$OUT/stubs.o"
 rc=0
 for t in test/test_native_*/*.cpp; do
   name=$(basename "$(dirname "$t")")
-  g++ -std=gnu++17 -Wall -Wextra -I"$UNITY" -I"$JSON" -Imain -I"$(dirname "$t")" "$t" "$OUT/unity.o" "$OUT/stubs.o" -o "$OUT/$name" || { rc=1; continue; }
+  sources=("$t")
+  flags=()
+  if [ "$name" = test_native_ahtx0 ]; then
+    # Compile the driver away from main/ so the host stubs take precedence for quoted includes.
+    cp main/AHTX0.cpp "$OUT/AHTX0.cpp"
+    sources+=("$OUT/AHTX0.cpp")
+    flags+=(-DSENSORS -I"$(dirname "$t")/stubs")
+  fi
+  g++ -std=gnu++17 -Wall -Wextra -I"$UNITY" -I"$JSON" "${flags[@]}" -Imain -I"$(dirname "$t")" "${sources[@]}" "$OUT/unity.o" "$OUT/stubs.o" -o "$OUT/$name" || { rc=1; continue; }
   "$OUT/$name" || rc=1
 done
 exit $rc

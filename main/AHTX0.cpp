@@ -50,7 +50,11 @@ namespace AHTX0
         if (I2C::write(bus, addr, &CMD_SOFTRESET, 1)) {
             delay(20);
             uint8_t s = 0;
-            ok = waitIdle() && I2C::write(bus, addr, CMD_CALIBRATE, 3) && waitIdle() && status(s) && (s & STATUS_CALIBRATED);
+            if (waitIdle()) {
+                // Some AHT20s may NACK this write even when calibration succeeds.
+                I2C::write(bus, addr, CMD_CALIBRATE, 3);
+                ok = waitIdle() && status(s) && (s & STATUS_CALIBRATED);
+            }
         }
 
         if (!ok) {
