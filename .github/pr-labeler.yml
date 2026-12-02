@@ -1,8 +1,16 @@
-feature: ['feature/*', 'feat/*']
-enhancement: ['enhancement/*', 'enhance/*']
-fix: ['fix/*', 'bugfix/*']
-bug: 'bug/*'
-chore: 'chore/*'
-major: 'major/*'
-minor: 'minor/*'
-patch: 'patch/*'
+feature:
+  - head-branch: ['^feature/', '^feat/']
+enhancement:
+  - head-branch: ['^enhancement/', '^enhance/']
+fix:
+  - head-branch: ['^fix/', '^bugfix/']
+bug:
+  - head-branch: '^bug/'
+chore:
+  - head-branch: '^chore/'
+major:
+  - head-branch: '^major/'
+minor:
+  - head-branch: '^minor/'
+patch:
+  - head-branch: '^patch/'
