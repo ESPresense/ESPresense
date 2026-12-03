@@ -556,6 +556,19 @@
             </label>
             </p>
         </div>
+        <h4>SCD30 - CO₂, Temperature and Humidity Sensor (0x61):</h4>
+        <p>Requires Bus 3 (software) for I2C clock stretching.</p>
+        <div class="mb-4 flex items-end gap-4">
+            <p class="mb-0 min-w-0 flex-1">
+            <label>
+                I2C Bus:<br />
+                <select name="SCD30_I2c_Bus" bind:value={$hardwareSettings.values['SCD30_I2c_Bus']}>
+                    <option value="0">None</option>
+                    <option value="3">Bus 3 (software)</option>
+                </select>
+            </label>
+            </p>
+        </div>
         <h4>SCD4x - CO₂, Temperature and Humidity Sensor:</h4>
         <div class="mb-4 flex items-end gap-4">
             <p class="mb-0 min-w-0 flex-1">

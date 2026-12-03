@@ -3,11 +3,11 @@
  *
  * Compressed Size Summary:
  * ui_app_immutable_assets_css: 16,447 bytes
- * ui_app_immutable_js: 96,170 bytes
+ * ui_app_immutable_js: 96,294 bytes
  * ui_app_json: 26 bytes
- * ui_html: 4,886 bytes
+ * ui_html: 4,879 bytes
  * ui_svg: 456 bytes
- * Total: 117,985 bytes
+ * Total: 118,102 bytes
  */
 
 #pragma once
@@ -21,7 +21,7 @@
 
 inline void setupRoutes(httpd_handle_t server) {
     HttpWebServer::registerGet(server, "/app/immutable/assets/bundle.kdGKVkPn.css", serveAppImmutableAssetsBundleKdGkVkPnCss);
-    HttpWebServer::registerGet(server, "/app/immutable/bundle.BtNIkCT-.js", serveAppImmutableBundleBtNIkCtJs);
+    HttpWebServer::registerGet(server, "/app/immutable/bundle.D4VT7rG4.js", serveAppImmutableBundleD4Vt7rG4Js);
     HttpWebServer::registerGet(server, "/app/version.json", serveAppVersionJson);
     HttpWebServer::registerGet(server, "/favicon.svg", serveFaviconSvg);
     // HTML routes
