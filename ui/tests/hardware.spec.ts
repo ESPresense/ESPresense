@@ -42,6 +42,7 @@ const mockHardwareSettings = {
 		TSL2561_I2c_Gain: 'auto',
 		SGP30_I2c_Bus: '1',
 		SGP30_I2c: '0x58',
+		SCD30_I2c_Bus: '0',
 		SCD4x_I2c_Bus: '1',
 		SCD4x_I2c: '0x62',
 		HX711_sckPin: '-1',
@@ -181,10 +182,15 @@ test.describe('Hardware Settings Page', () => {
 
 		// Change a value
 		await pinOf(page, 'LED 1:').selectOption('5');
+		const scd30 = page.locator('select[name="SCD30_I2c_Bus"]');
+		await expect(scd30).toHaveValue('0');
+		await scd30.selectOption('3');
 
 		// Submit form
 		const initialGetCount = getCallCount;
+		const savedSettings = page.waitForRequest((request) => request.url().endsWith('/wifi/hardware') && request.method() === 'POST');
 		await page.locator('button[type="submit"]').click();
+		expect(new URLSearchParams((await savedSettings).postData()!).get('SCD30_I2c_Bus')).toBe('3');
 
 		// Wait for save and retry cycle to finish by observing GET retries
 		await expect(async () => {

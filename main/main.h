@@ -44,6 +44,7 @@
 #include "HX711.h"
 #include "I2C.h"
 #include "SHT.h"
+#include "SensirionSCD30.h"
 #include "SensirionSCD4x.h"
 #include "SensirionSGP30.h"
 #include "TSL2561.h"
