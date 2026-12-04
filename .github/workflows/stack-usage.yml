@@ -25,8 +25,8 @@ jobs:
           # Pass the flags through to the compiler via idf.py -D
           command: |
             ./build.sh ${{ matrix.env }} \
-              -D CMAKE_C_FLAGS="-fstack-usage -Wstack-usage=1024 -Werror=stack-usage" \
-              -D CMAKE_CXX_FLAGS="-fstack-usage -Wstack-usage=1024 -Werror=stack-usage" \
+              -D CMAKE_C_FLAGS="-fstack-usage -Werror=stack-usage=1024" \
+              -D CMAKE_CXX_FLAGS="-fstack-usage -Werror=stack-usage=1024" \
               build
 
       - name: Require stack usage files
