@@ -26,7 +26,15 @@ jobs:
           command: |
             ./build.sh ${{ matrix.env }} \
               -D CMAKE_C_FLAGS="-fstack-usage -Wstack-usage=1024 -Werror=stack-usage" \
-              -D CMAKE_CXX_FLAGS="-fstack-usage -Wstack-usage=1024 -Werror=stack-usage"
+              -D CMAKE_CXX_FLAGS="-fstack-usage -Wstack-usage=1024 -Werror=stack-usage" \
+              build
+
+      - name: Require stack usage files
+        run: |
+          if ! find "build/${{ matrix.env }}" -name '*.su' -print -quit | grep -q .; then
+            echo "No stack usage files were generated"
+            exit 1
+          fi
 
       - name: Show any .su offenders (debug)
         if: always()
