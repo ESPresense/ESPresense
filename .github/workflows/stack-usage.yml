@@ -11,42 +11,12 @@ env:
 jobs:
   stack-check:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        # One representative target is enough for the check; expand if you want
-        env: [esp32s3]
     steps:
       - uses: actions/checkout@v7
-
-      - name: Build with stack-usage enforcement
+      - name: Build and check stack buffers
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: ${{ env.IDF_VERSION }}
-          # Pass the flags through to the compiler via idf.py -D
           command: |
-            ./build.sh ${{ matrix.env }} \
-              -D CMAKE_C_FLAGS="-fstack-usage -Werror=stack-usage=1024" \
-              -D CMAKE_CXX_FLAGS="-fstack-usage -Werror=stack-usage=1024" \
-              build
-
-      - name: Require stack usage files
-        run: |
-          if ! find "build/${{ matrix.env }}" -name '*.su' -print -quit | grep -q .; then
-            echo "No stack usage files were generated"
-            exit 1
-          fi
-
-      - name: Show any .su offenders (debug)
-        if: always()
-        run: |
-          echo "=== Functions with static stack frame >= 1 KB ==="
-          find . -name "*.su" -print0 2>/dev/null | xargs -0 awk '
-            {
-              for (i = 1; i <= NF; i++) {
-                if ($i ~ /^[0-9]+$/) {
-                  if ($i >= 1024) print FILENAME ":" $0
-                  break
-                }
-              }
-            }
-          ' || true
+            ./build.sh esp32s3 build &&
+            python tools/check_stack_allocations.py build/esp32s3/espresense.elf
