@@ -91,7 +91,7 @@ def function_of(die):
     return name or "?"
 
 
-def scan(elf_path, limit=512):
+def scan(elf_path):
     with open(elf_path, "rb") as stream:
         elf = ELFFile(stream)
         if not elf.has_dwarf_info() or not elf.get_section_by_name(".debug_info"):
@@ -121,7 +121,7 @@ def scan(elf_path, limit=512):
                 if type_die is None or type_die.tag != "DW_TAG_array_type":
                     continue
                 size = type_size(type_die)
-                if size is None or size <= limit:
+                if size is None:
                     continue
                 name = decl.attributes.get("DW_AT_name")
                 name = name.value.decode() if name else "?"
@@ -135,13 +135,20 @@ def main():
     parser.add_argument("elf")
     parser.add_argument("--limit", type=int, default=512)
     args = parser.parse_args()
-    found = list(scan(args.elf, args.limit))
+    found = sorted(set(scan(args.elf)), key=lambda item: (-item[3], item[:3]))
+    print("Largest stack buffers in project code (up to five):")
     if not found:
-        print("No stack buffers over the limit found in project code")
-        return 0
-    for source, function, variable, size in sorted(set(found)):
+        print("  None found")
+    for source, function, variable, size in found[:5]:
         print(f"{source}: {function}:{variable}: {size} bytes on stack")
-    return 1
+    offenders = [item for item in found if item[3] > args.limit]
+    if offenders:
+        print(f"Stack buffers over {args.limit} bytes:")
+        for source, function, variable, size in offenders:
+            print(f"{source}: {function}:{variable}: {size} bytes on stack")
+        return 1
+    print(f"No stack buffers over {args.limit} bytes found in project code")
+    return 0
 
 
 if __name__ == "__main__":
