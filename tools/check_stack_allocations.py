@@ -85,10 +85,40 @@ def function_of(die):
     parent = die.get_parent()
     while parent is not None:
         if parent.tag == "DW_TAG_subprogram":
-            attr = origin(parent).attributes.get("DW_AT_name")
+            declaration = parent
+            seen = set()
+            attr = None
+            while declaration is not None and declaration.offset not in seen:
+                seen.add(declaration.offset)
+                attr = declaration.attributes.get("DW_AT_name")
+                if attr:
+                    break
+                declaration = (ref(declaration, "DW_AT_abstract_origin") or
+                               ref(declaration, "DW_AT_specification"))
             name = attr.value.decode() if attr else name
         parent = parent.get_parent()
     return name or "?"
+
+
+def arrays_in_type(die, name, seen=frozenset()):
+    """Yield inline arrays, without following pointers or recursive types."""
+    while die is not None and die.tag in QUALIFIERS:
+        die = ref(die, "DW_AT_type")
+    if die is None or die.offset in seen:
+        return
+    if die.tag == "DW_TAG_array_type":
+        size = type_size(die)
+        if size is not None:
+            yield name, size
+    elif die.tag in {"DW_TAG_structure_type", "DW_TAG_class_type", "DW_TAG_union_type"}:
+        for member in die.iter_children():
+            if member.tag != "DW_TAG_member" or (die.tag != "DW_TAG_union_type" and
+                                                "DW_AT_data_member_location" not in member.attributes):
+                continue
+            attr = member.attributes.get("DW_AT_name")
+            member_name = attr.value.decode() if attr else "<anonymous>"
+            yield from arrays_in_type(ref(member, "DW_AT_type"), f"{name}.{member_name}",
+                                      seen | {die.offset})
 
 
 def scan(elf_path):
@@ -115,17 +145,10 @@ def scan(elf_path):
                 if not on_stack(die, parser, cu["version"]):
                     continue
                 decl = origin(die)
-                type_die = ref(decl, "DW_AT_type")
-                while type_die is not None and type_die.tag in QUALIFIERS:
-                    type_die = ref(type_die, "DW_AT_type")
-                if type_die is None or type_die.tag != "DW_TAG_array_type":
-                    continue
-                size = type_size(type_die)
-                if size is None:
-                    continue
                 name = decl.attributes.get("DW_AT_name")
                 name = name.value.decode() if name else "?"
-                yield Path(source).name, function_of(die), name, size
+                for array_name, size in arrays_in_type(ref(decl, "DW_AT_type"), name):
+                    yield Path(source).name, function_of(die), array_name, size
         if not scanned:
             raise ValueError("ELF has no debug information for project code")
 
