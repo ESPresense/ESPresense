@@ -9,6 +9,7 @@
 
 #include "BleFingerprintCollection.h"
 #include "BleUuids.h"
+#include "GoveeH5105.h"
 #include "Logger.h"
 #include "MiFloraHandler.h"
 #include "NameModelHandler.h"
@@ -364,6 +365,16 @@ void BleFingerprint::fingerprintManufactureData(const Ble::Advert *advertisedDev
     if (strManufacturerData.length() >= 2) {
         const auto *d = (const uint8_t *)strManufacturerData.data();
         std::string manuf = Sprintf("%02x%02x", d[1], d[0]);
+        GoveeH5105 govee;
+        if (manuf == "0001" && parseGoveeH5105(advertisedDevice->haveName() ? advertisedDevice->getName() : getName(),
+                            d, strManufacturerData.size(), govee)) {
+            battery = govee.battery;
+            if (govee.valid) {
+                temp = govee.temp;
+                humidity = govee.humidity;
+                hasGoveeReading = true;
+            }
+        }
         if (manuf == "089a") teltonikaEye(strManufacturerData);  // telemetry only; id falls through to md:
 
         if (manuf == "004c")  // Apple
@@ -496,8 +507,8 @@ bool BleFingerprint::fill(JsonObject *doc) {
     if (mv) (*doc)["mV"] = mv;
     if (battery != 0xFF) (*doc)["batt"] = battery;
     if (lowBattery >= 0) (*doc)["lowBatt"] = lowBattery;
-    if (temp) (*doc)["temp"] = serialized(toStr(temp));
-    if (humidity) (*doc)["rh"] = serialized(toStr(humidity));
+    if (temp || hasGoveeReading) (*doc)["temp"] = serialized(toStr(temp));
+    if (humidity || hasGoveeReading) (*doc)["rh"] = serialized(toStr(humidity));
     return true;
 }
 

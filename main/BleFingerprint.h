@@ -156,6 +156,7 @@ class BleFingerprint {
     unsigned long seenCount = 1, lastSeenCount = 0;
     uint16_t mv = 0;
     uint8_t battery = 0xFF;
+    bool hasGoveeReading = false;  // report valid zero temperature/humidity
     int8_t lowBattery = -1;  // -1 unknown, else the device's own low-battery flag
     int8_t rssiOffset = 0;  // the rx_offset_rssi rssi was computed with, so rawRssi = rssi - rssiOffset
     std::unique_ptr<AdaptivePercentileRSSI> adaptivePercentileRSSI;
