@@ -149,6 +149,8 @@ const int BleFingerprint::get1mRssi() const {
 }
 
 void BleFingerprint::fingerprint(const Ble::Advert *advertisedDevice) {
+    // Telemetry belongs to this advertisement, never a previous successful decode.
+    sensorReading = BleSensorReading{};
     if (advertisedDevice->haveName()) {
         const std::string name = advertisedDevice->getName();
         if (!name.empty()) setId(std::string("name:") + kebabify(name), ID_TYPE_NAME, name);
@@ -318,18 +320,18 @@ void BleFingerprint::fingerprintServiceData(const Ble::Advert *advertisedDevice,
                 memcpy(&t, serviceData + 6, 2);
                 memcpy(&h, serviceData + 8, 2);
                 memcpy(&v, serviceData + 10, 2);
-                temp = float(t) / 100.0f;
-                humidity = float(h) / 100.0f;
-                mv = v;
-                battery = serviceData[12];
+                sensorReading.temp = float(t) / 100.0f;
+                sensorReading.humidity = float(h) / 100.0f;
+                sensorReading.mv = v;
+                sensorReading.battery = serviceData[12];
                 setId("miTherm:" + getMac(), ID_TYPE_MITHERM);
             } else if (strServiceData.length() == 13) {  // format atc1441
                 auto serviceData = strServiceData.c_str();
                 int16_t x = (serviceData[6] << 8) | (uint8_t)serviceData[7];
-                temp = float(x) / 10.0f;
-                humidity = (uint8_t)serviceData[8];
-                mv = x = ((uint8_t)serviceData[10] << 8) | (uint8_t)serviceData[11];
-                battery = serviceData[9];
+                sensorReading.temp = float(x) / 10.0f;
+                sensorReading.humidity = (uint8_t)serviceData[8];
+                sensorReading.mv = x = ((uint8_t)serviceData[10] << 8) | (uint8_t)serviceData[11];
+                sensorReading.battery = serviceData[9];
                 setId("miTherm:" + getMac(), ID_TYPE_MITHERM);
             }
         } else if (Ble::uuidEq(uuid, eddystoneUUID) && strServiceData.length() > 0) {
@@ -337,8 +339,8 @@ void BleFingerprint::fingerprintServiceData(const Ble::Advert *advertisedDevice,
             if (d[0] == 0x10 && strServiceData.length() >= 2 && strServiceData.length() <= 18) {  // URL frame
                 bcnRssi = eddystone1mRssi((int8_t)d[1]);
             } else if (d[0] == 0x20 && strServiceData.length() >= 6) {  // TLM frame
-                mv = (d[2] << 8) | d[3];
-                temp = (int8_t)d[4] + d[5] / 256.0f;
+                sensorReading.mv = (d[2] << 8) | d[3];
+                sensorReading.temp = (int8_t)d[4] + d[5] / 256.0f;
             } else if (d[0] == 0x00 && strServiceData.length() >= 18) {  // UID frame
                 bcnRssi = eddystone1mRssi((int8_t)d[1]);
                 setId(Sprintf("eddy:%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x-%02x%02x%02x%02x%02x%02x",
@@ -442,11 +444,11 @@ void BleFingerprint::fingerprintManufactureData(const Ble::Advert *advertisedDev
 }
 
 void BleFingerprint::applySensorReading(const BleSensorReading &reading) {
-    if (isfinite(reading.temp)) temp = reading.temp;
-    if (isfinite(reading.humidity)) humidity = reading.humidity;
-    if (reading.mv) mv = reading.mv;
-    if (reading.battery != 0xff) battery = reading.battery;
-    if (reading.lowBattery >= 0) lowBattery = reading.lowBattery;
+    if (isfinite(reading.temp)) sensorReading.temp = reading.temp;
+    if (isfinite(reading.humidity)) sensorReading.humidity = reading.humidity;
+    if (reading.mv) sensorReading.mv = reading.mv;
+    if (reading.battery != 0xff) sensorReading.battery = reading.battery;
+    if (reading.lowBattery >= 0) sensorReading.lowBattery = reading.lowBattery;
 }
 
 bool BleFingerprint::seen(const Ble::Advert *advertisedDevice) {
@@ -501,11 +503,11 @@ bool BleFingerprint::fill(JsonObject *doc) {
 
     (*doc)["int"] = (millis() - firstSeenMillis) / seenCount;
 
-    if (mv) (*doc)["mV"] = mv;
-    if (battery != 0xFF) (*doc)["batt"] = battery;
-    if (lowBattery >= 0) (*doc)["lowBatt"] = lowBattery;
-    if (isfinite(temp)) (*doc)["temp"] = serialized(toStr(temp));
-    if (isfinite(humidity)) (*doc)["rh"] = serialized(toStr(humidity));
+    if (sensorReading.mv) (*doc)["mV"] = sensorReading.mv;
+    if (sensorReading.battery != 0xFF) (*doc)["batt"] = sensorReading.battery;
+    if (sensorReading.lowBattery >= 0) (*doc)["lowBatt"] = sensorReading.lowBattery;
+    if (isfinite(sensorReading.temp)) (*doc)["temp"] = serialized(toStr(sensorReading.temp));
+    if (isfinite(sensorReading.humidity)) (*doc)["rh"] = serialized(toStr(sensorReading.humidity));
     return true;
 }
 

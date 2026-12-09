@@ -79,11 +79,29 @@ void test_valid_zero_readings() {
     TEST_ASSERT_EQUAL_FLOAT(0, reading.humidity);
 }
 
+void test_new_advertisements_do_not_reuse_previous_readings() {
+    BleSensorReading reading;
+    const uint8_t valid[] = {1, 0, 1, 1, 3, 0x32, 0x5e, 100};
+    const uint8_t error[] = {1, 0, 1, 1, 3, 0x32, 0x5e, 0x80 | 50};
+    TEST_ASSERT_TRUE(parseBleSensorManufacturerData(valid, sizeof valid, reading));
+    TEST_ASSERT_TRUE(isfinite(reading.temp));
+    TEST_ASSERT_FALSE(parseBleSensorManufacturerData(error, sizeof error, reading));
+    assertEmpty(reading);
+    TEST_ASSERT_TRUE(parseBleSensorManufacturerData(valid, sizeof valid, reading));
+    const uint8_t batteryOnly[] = {0x9a, 0x08, 1, 0x80, 0x6d};
+    TEST_ASSERT_TRUE(parseBleSensorManufacturerData(batteryOnly, sizeof batteryOnly, reading));
+    TEST_ASSERT_TRUE(isnan(reading.temp));
+    TEST_ASSERT_TRUE(isnan(reading.humidity));
+    TEST_ASSERT_EQUAL_UINT16(3090, reading.mv);
+    TEST_ASSERT_EQUAL_UINT8(0xff, reading.battery);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_dispatch_and_missing_fields);
     RUN_TEST(test_truncated_frames_never_return_partial_readings);
     RUN_TEST(test_invalid_fields_reject_entire_frame);
     RUN_TEST(test_valid_zero_readings);
+    RUN_TEST(test_new_advertisements_do_not_reuse_previous_readings);
     return UNITY_END();
 }

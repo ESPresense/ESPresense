@@ -2,7 +2,6 @@
 #define _BLEFINGERPRINT_
 #include <ArduinoJson.h>
 #include <sys/time.h>
-#include <math.h>
 
 #include <memory>
 #include <string>
@@ -155,12 +154,9 @@ class BleFingerprint {
     rssi1m_t calRssi = NO_RSSI, bcnRssi = NO_RSSI, mdRssi = NO_RSSI, asRssi = NO_RSSI;  // 1 m references
     unsigned int qryAttempts = 0, qryDelayMillis = 0;
     float raw = 0, dist = 0, distVar = 0, lastReported = 0;
-    float temp = NAN, humidity = NAN;
     unsigned long firstSeenMillis, lastSeenMillis = 0, lastQryMillis = 0;
     unsigned long seenCount = 1, lastSeenCount = 0;
-    uint16_t mv = 0;
-    uint8_t battery = 0xFF;
-    int8_t lowBattery = -1;  // -1 unknown, else the device's own low-battery flag
+    BleSensorReading sensorReading;
     int8_t rssiOffset = 0;  // the rx_offset_rssi rssi was computed with, so rawRssi = rssi - rssiOffset
     std::unique_ptr<AdaptivePercentileRSSI> adaptivePercentileRSSI;
     std::unique_ptr<QueryReport> queryReport = nullptr;
