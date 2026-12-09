@@ -372,7 +372,6 @@ void BleFingerprint::fingerprintManufactureData(const Ble::Advert *advertisedDev
             if (govee.valid) {
                 temp = govee.temp;
                 humidity = govee.humidity;
-                hasGoveeReading = true;
             }
         }
         if (manuf == "089a") teltonikaEye(strManufacturerData);  // telemetry only; id falls through to md:
@@ -507,8 +506,8 @@ bool BleFingerprint::fill(JsonObject *doc) {
     if (mv) (*doc)["mV"] = mv;
     if (battery != 0xFF) (*doc)["batt"] = battery;
     if (lowBattery >= 0) (*doc)["lowBatt"] = lowBattery;
-    if (temp || hasGoveeReading) (*doc)["temp"] = serialized(toStr(temp));
-    if (humidity || hasGoveeReading) (*doc)["rh"] = serialized(toStr(humidity));
+    if (isfinite(temp)) (*doc)["temp"] = serialized(toStr(temp));
+    if (isfinite(humidity)) (*doc)["rh"] = serialized(toStr(humidity));
     return true;
 }
 
