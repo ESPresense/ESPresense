@@ -65,6 +65,9 @@ Pure logic, no MCU.
 | `test_native_improv` | Improv Wi-Fi serial provisioning frames |
 | `test_native_ibeacon` | iBeacon parser keying a second fingerprint per UUID on one MAC (#2492) |
 | `test_native_teltonika_eye` | Teltonika EYE manufacturer data (#2592) |
+| `test_native_ble_sensor` | BLE sensor parser dispatch: truncated or invalid frames give no partial reading, and nothing carries over between adverts (#2695) |
+| `test_native_bthome` | BTHome v1 and v2 object decoding; bad and encrypted frames rejected (#2695) |
+| `test_native_govee_h5105` | Govee H5105 temperature, humidity and battery from captured packets (#2695) |
 | `test_native_cse7766` | CSE7766 frame decoding (Athom plugs) |
 | `test_native_ahtx0` | AHT20 calibration status after a NACK (#2680) — the driver compiled against host stubs |
 
