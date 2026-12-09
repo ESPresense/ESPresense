@@ -1,11 +1,15 @@
 #ifdef SENSORS
 #include "SensirionSCD30.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
 #include "I2C.h"
 #include "driver/i2c_master.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "globals.h"
 #include "mqtt.h"
 
@@ -18,7 +22,13 @@ constexpr unsigned long REPORT_MS = 60000;
 int bus;
 i2c_master_dev_handle_t device;
 constexpr int TRANSFER_TIMEOUT_MS = 250;
-bool initialized;
+enum class Phase { Disabled, Starting, Idle, Busy, ReadyReply, MeasurementReply, Sample };
+enum class Request : uint32_t { Poll = 1, ReadReady, ReadMeasurement };
+std::atomic<Phase> phase{Phase::Disabled};
+TaskHandle_t worker;
+// The worker writes these before publishing the corresponding phase to Loop().
+int64_t replyAfterUs;
+uint8_t frame[18];
 bool reported;
 unsigned long startedAt;
 unsigned long lastPoll;
@@ -39,10 +49,7 @@ bool command(uint16_t code) {
     return i2c_master_transmit(device, bytes, sizeof(bytes), TRANSFER_TIMEOUT_MS) == ESP_OK;
 }
 
-// The SCD30 needs a STOP and processing time before the response is read.
-bool readWords(uint16_t code, uint8_t* bytes, size_t size) {
-    if (!command(code)) return false;
-    delay(10);
+bool readWords(uint8_t* bytes, size_t size) {
     if (i2c_master_receive(device, bytes, size, TRANSFER_TIMEOUT_MS) != ESP_OK) return false;
     for (size_t i = 0; i < size; i += 3)
         if (crc(bytes + i) != bytes[i + 2]) return false;
@@ -55,6 +62,54 @@ float decode(const uint8_t* value) {
     static_assert(sizeof(result) == sizeof(bits));
     std::memcpy(&result, &bits, sizeof(result));
     return result;
+}
+// SCD30 interface description, p. 4: leave >3 ms between the command STOP and read START.
+void requestReply(uint16_t code, Phase reply) {
+    if (!command(code)) {
+        phase = Phase::Idle;
+        return;
+    }
+    replyAfterUs = esp_timer_get_time() + 4000;
+    phase = reply;
+}
+
+void runSensor(void*) {
+    command(0x0104);  // Stop any measurement left running across an ESP restart.
+    uint8_t start[] = {0x00, 0x10, 0x00, 0x00, 0x00};  // pressure compensation disabled
+    start[4] = crc(start + 2);
+    if (i2c_master_transmit(device, start, sizeof(start), TRANSFER_TIMEOUT_MS) != ESP_OK) {
+        Log.println("[SCD30] Start failed; check wiring and I2C bus");
+        phase = Phase::Disabled;
+        vTaskDelete(nullptr);
+        return;
+    }
+    startedAt = lastPoll = millis();
+    phase = Phase::Idle;
+    for (;;) {
+        uint32_t request;
+        if (xTaskNotifyWait(0, UINT32_MAX, &request, portMAX_DELAY) != pdTRUE) continue;
+        switch (static_cast<Request>(request)) {
+            case Request::Poll:
+                requestReply(0x0202, Phase::ReadyReply);
+                break;
+            case Request::ReadReady: {
+                uint8_t ready[3];
+                if (readWords(ready, sizeof(ready)) && ready[0] == 0 && ready[1] == 1)
+                    requestReply(0x0300, Phase::MeasurementReply);
+                else
+                    phase = Phase::Idle;
+                break;
+            }
+            case Request::ReadMeasurement:
+                phase = readWords(frame, sizeof(frame)) ? Phase::Sample : Phase::Idle;
+                break;
+        }
+    }
+}
+
+void submit(Request request) {
+    phase = Phase::Busy;
+    xTaskNotify(worker, static_cast<uint32_t>(request), eSetValueWithOverwrite);
 }
 }  // namespace
 
@@ -80,18 +135,11 @@ void Setup() {
         Log.println("[SCD30] Could not configure I2C device");
         return;
     }
-    // Stop any measurement left running across an ESP restart.
-    command(0x0104);
-    delay(10);
-    uint8_t start[] = {0x00, 0x10, 0x00, 0x00, 0x00};  // pressure compensation disabled
-    start[4] = crc(start + 2);
-    initialized = i2c_master_transmit(device, start, sizeof(start), TRANSFER_TIMEOUT_MS) == ESP_OK;
-    if (!initialized) {
-        Log.println("[SCD30] Start failed; check wiring and I2C bus");
-        return;
+    phase = Phase::Starting;
+    if (xTaskCreate(runSensor, "scd30", 3072, nullptr, 1, &worker) != pdPASS) {
+        phase = Phase::Disabled;
+        Log.println("[SCD30] Could not start sensor task");
     }
-    startedAt = lastPoll = millis();
-    reported = false;
 }
 
 void SerialReport() {
@@ -99,16 +147,27 @@ void SerialReport() {
 }
 
 void Loop() {
-    if (!initialized) return;
+    const auto current = phase.load();
     const auto now = millis();
-    if (now - lastPoll < POLL_MS) return;
-    lastPoll = now;
-
-    uint8_t ready[3];
-    if (!readWords(0x0202, ready, sizeof(ready)) || ready[0] != 0 || ready[1] != 1) return;
-
-    uint8_t frame[18];
-    if (!readWords(0x0300, frame, sizeof(frame))) return;
+    switch (current) {
+        case Phase::Idle:
+            if (now - lastPoll >= POLL_MS) {
+                lastPoll = now;
+                submit(Request::Poll);
+            }
+            return;
+        case Phase::ReadyReply:
+            if (esp_timer_get_time() >= replyAfterUs) submit(Request::ReadReady);
+            return;
+        case Phase::MeasurementReply:
+            if (esp_timer_get_time() >= replyAfterUs) submit(Request::ReadMeasurement);
+            return;
+        case Phase::Sample:
+            phase = Phase::Idle;
+            break;
+        default:
+            return;
+    }
     // Consume samples even between reports so the next report uses a fresh reading.
     if (now - startedAt < WARMUP_MS || (reported && now - lastReport < REPORT_MS)) return;
 
@@ -125,7 +184,9 @@ void Loop() {
 }
 
 bool SendDiscovery() {
-    if (!initialized) return true;
+    const auto current = phase.load();
+    if (current == Phase::Starting) return false;
+    if (current == Phase::Disabled) return true;
     return sendSensorDiscovery("SCD30 CO2", EC_NONE, "carbon_dioxide", "ppm") &&
            sendSensorDiscovery("SCD30 Temperature", EC_NONE, "temperature", "°C") &&
            sendSensorDiscovery("SCD30 Humidity", EC_NONE, "humidity", "%");
