@@ -222,6 +222,9 @@ std::string modelNumber = "ESPresense";
 uint16_t hrValHandle = 0;
 int peripheralConns = 0;
 bool advertising = false;
+// GAP appearance 0x0341 = Heart Rate Belt, matching the Heart Rate service. Advertised and
+// exposed by the GAP service; the spec requires the two to agree.
+constexpr uint16_t kAppearance = 0x0341;
 
 const ble_uuid16_t uHrm = BLE_UUID16_INIT(0x180D), uHrMeas = BLE_UUID16_INIT(0x2A37);
 const ble_uuid16_t uDevInfo = BLE_UUID16_INIT(0x180A), uManuf = BLE_UUID16_INIT(0x2A29), uAppearance = BLE_UUID16_INIT(0x2A01), uModel = BLE_UUID16_INIT(0x2A24);
@@ -415,6 +418,7 @@ void Init(const char* deviceName, AdvertCallback cb) {
     ble_svc_gap_init();
     ble_svc_gatt_init();
     ble_svc_gap_device_name_set(deviceName);
+    ble_svc_gap_device_appearance_set(kAppearance);
     ble_gatts_count_cfg(services);
     ble_gatts_add_svcs(services);
     ble_store_config_init();
@@ -578,8 +582,8 @@ bool AdvertiseConnectable() {
     f.uuids16_is_complete = 1;
     f.slave_itvl_range = (uint8_t*)"\x06\x00\x12\x00";
     // Some phones (Samsung One UI 7+) only list a device in Bluetooth settings when it advertises a
-    // recognised GAP appearance. 0x0341 = Heart Rate Belt, matching the Heart Rate service above.
-    f.appearance = 0x0341;
+    // recognised GAP appearance.
+    f.appearance = kAppearance;
     f.appearance_is_present = 1;
     if (ble_gap_adv_set_fields(&f) != 0) return false;
     struct ble_hs_adv_fields rsp = {};
