@@ -13,5 +13,5 @@ An ESP32 based presence detection node for use with the [Home Assistant](https:/
 
 **Release Notes:** [changelog](./CHANGELOG.md).
 
-**Sensirion SCD30:** In the node's Hardware page, configure the SDA and SCL pins for I2C Bus 3 (software), then select that bus under SCD30 and save. The sensor uses the fixed address `0x61` and requires the software bus because it can stretch the I2C clock longer than hardware controllers on some ESP32 chips allow. Home Assistant MQTT discovery exposes separate CO₂ (ppm), temperature (°C), and humidity (%) entities.
+**Sensirion SCD30:** In the node's Hardware page, select the wired hardware I2C bus under SCD30 and save. The sensor uses address `0x61`. Supported targets are ESP32-C3, ESP32-C6 and ESP32-S3. The original ESP32 hardware controller cannot accommodate the longest SCD30 clock stretch. Home Assistant MQTT discovery exposes separate CO₂ (ppm), temperature (°C), and humidity (%) entities.
 # trigger CI

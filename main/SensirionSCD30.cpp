@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "I2C.h"
+#include "driver/i2c_master.h"
 #include "globals.h"
 #include "mqtt.h"
 
@@ -15,6 +16,8 @@ constexpr unsigned long POLL_MS = 2000;
 constexpr unsigned long WARMUP_MS = 30000;
 constexpr unsigned long REPORT_MS = 60000;
 int bus;
+i2c_master_dev_handle_t device;
+constexpr int TRANSFER_TIMEOUT_MS = 250;
 bool initialized;
 bool reported;
 unsigned long startedAt;
@@ -33,14 +36,14 @@ uint8_t crc(const uint8_t* word) {
 
 bool command(uint16_t code) {
     const uint8_t bytes[] = {static_cast<uint8_t>(code >> 8), static_cast<uint8_t>(code)};
-    return I2C::write(bus, ADDRESS, bytes, sizeof(bytes));
+    return i2c_master_transmit(device, bytes, sizeof(bytes), TRANSFER_TIMEOUT_MS) == ESP_OK;
 }
 
 // The SCD30 needs a STOP and processing time before the response is read.
 bool readWords(uint16_t code, uint8_t* bytes, size_t size) {
     if (!command(code)) return false;
     delay(10);
-    if (!I2C::read(bus, ADDRESS, bytes, size)) return false;
+    if (i2c_master_receive(device, bytes, size, TRANSFER_TIMEOUT_MS) != ESP_OK) return false;
     for (size_t i = 0; i < size; i += 3)
         if (crc(bytes + i) != bytes[i + 2]) return false;
     return true;
@@ -56,13 +59,23 @@ float decode(const uint8_t* value) {
 }  // namespace
 
 void ConnectToWifi(bool) {
-    bus = I2C::busSetting("SCD30_I2c_Bus", "I2C Bus 3 (software) required", 3);
+#if !CONFIG_IDF_TARGET_ESP32
+    bus = I2C::busSetting("SCD30_I2c_Bus", "I2C Bus", HAS_I2C_BUS_2 ? 2 : 1);
+#endif
 }
 
 void Setup() {
-    if (bus == 0) return;
-    if (bus != 3 || !I2C::started(bus)) {
-        Log.println("[SCD30] Configure I2C Bus 3 (software) to support clock stretching");
+    if (!bus || !I2C::started(bus)) return;
+    i2c_master_bus_handle_t controller;
+    if (i2c_master_get_bus_handle(bus - 1, &controller) != ESP_OK) return;
+    i2c_device_config_t config = {};
+    config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    config.device_address = ADDRESS;
+    config.scl_speed_hz = 50000;
+    // The SCD30 can hold SCL low for 150 ms. The classic ESP32 cannot wait that long.
+    config.scl_wait_us = 150000;
+    if (!device && i2c_master_bus_add_device(controller, &config, &device) != ESP_OK) {
+        Log.println("[SCD30] Could not configure I2C device");
         return;
     }
     // Stop any measurement left running across an ESP restart.
@@ -70,7 +83,7 @@ void Setup() {
     delay(10);
     uint8_t start[] = {0x00, 0x10, 0x00, 0x00, 0x00};  // pressure compensation disabled
     start[4] = crc(start + 2);
-    initialized = I2C::write(bus, ADDRESS, start, sizeof(start));
+    initialized = i2c_master_transmit(device, start, sizeof(start), TRANSFER_TIMEOUT_MS) == ESP_OK;
     if (!initialized) {
         Log.println("[SCD30] Start failed; check wiring and I2C bus");
         return;

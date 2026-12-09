@@ -9,16 +9,12 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_rom_sys.h"
-#include "esp_timer.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "globals.h"
 #include "soc/soc_caps.h"
 
 namespace I2C {
 static const int TIMEOUT_MS = 100;
 static const uint32_t CLOCK_HZ = 100000;
-static const uint8_t SCD30_ADDRESS = 0x61;
 
 bool I2CDebug = false;
 int I2C_Bus_1_SDA = 0;
@@ -41,31 +37,25 @@ static i2c_master_bus_handle_t busHandle(int bus) {
     return (bus == 1 || bus == 2) ? buses[bus - 1] : nullptr;
 }
 
-// Bus 3 is bit-banged on any two pins, including for long-stretching devices.
+// Bus 3 is bit-banged on any two pins, for a battery gauge on boards with more I2C buses than the chip has controllers.
 namespace soft {
 static const int HALF_PERIOD_US = 5;     // ~100 kHz
 static const int STRETCH_TIMEOUT_US = 5000;
 static int sda = -1, scl = -1;
 static bool up = false;
 
-static void delay(bool slow = false) { esp_rom_delay_us(slow ? 10 : HALF_PERIOD_US); }
+static void delay() { esp_rom_delay_us(HALF_PERIOD_US); }
 static void sdaHigh() { gpio_set_level((gpio_num_t)sda, 1); }
 static void sdaLow() { gpio_set_level((gpio_num_t)sda, 0); }
 static void sclLow() { gpio_set_level((gpio_num_t)scl, 0); }
 // Releasing SCL lets a slave stretch the clock; wait for it to actually go high.
-static bool sclHigh(bool slow = false) {
+static bool sclHigh() {
     gpio_set_level((gpio_num_t)scl, 1);
-    const int spinUs = slow ? 10 : STRETCH_TIMEOUT_US;
-    for (int waited = 0; waited < spinUs; ++waited) {
-        if (gpio_get_level((gpio_num_t)scl)) return true;
+    for (int waited = 0; !gpio_get_level((gpio_num_t)scl); waited += 1) {
+        if (waited > STRETCH_TIMEOUT_US) return false;
         esp_rom_delay_us(1);
     }
-    if (slow) {
-        // After the normal line rise, yield while the sensor holds SCL low.
-        const auto deadline = esp_timer_get_time() + 150000;
-        while (!gpio_get_level((gpio_num_t)scl) && esp_timer_get_time() < deadline) vTaskDelay(1);
-    }
-    return gpio_get_level((gpio_num_t)scl);
+    return true;
 }
 
 static bool begin(int sdaPin, int sclPin) {
@@ -83,83 +73,81 @@ static bool begin(int sdaPin, int sclPin) {
 }
 
 // Also a repeated start: SCL is low after a byte, so hold it low a half period first.
-static bool start(bool slow) {
-    delay(slow);
+static bool start() {
+    delay();
     sdaHigh();
-    if (!sclHigh(slow)) return false;
-    delay(slow);
+    if (!sclHigh()) return false;
+    delay();
     sdaLow();
-    delay(slow);
+    delay();
     sclLow();
     return true;
 }
 
-static void stop(bool slow) {
+static void stop() {
     sdaLow();
-    delay(slow);
-    sclHigh(slow);
-    delay(slow);
+    delay();
+    sclHigh();
+    delay();
     sdaHigh();
-    delay(slow);
+    delay();
 }
 
 // Returns true when the slave acknowledged.
-static bool writeByte(uint8_t b, bool slow) {
+static bool writeByte(uint8_t b) {
     for (int i = 7; i >= 0; i--) {
         gpio_set_level((gpio_num_t)sda, (b >> i) & 1);
-        delay(slow);
-        if (!sclHigh(slow)) return false;
-        delay(slow);
+        delay();
+        if (!sclHigh()) return false;
+        delay();
         sclLow();
     }
     sdaHigh();
-    delay(slow);
-    if (!sclHigh(slow)) return false;
-    delay(slow);
+    delay();
+    if (!sclHigh()) return false;
+    delay();
     bool ack = !gpio_get_level((gpio_num_t)sda);
     sclLow();
     return ack;
 }
 
-static bool readByte(bool ack, uint8_t& b, bool slow) {
-    b = 0;
+static uint8_t readByte(bool ack) {
+    uint8_t b = 0;
     sdaHigh();
     for (int i = 0; i < 8; i++) {
-        delay(slow);
-        if (!sclHigh(slow)) return false;
-        delay(slow);
+        delay();
+        sclHigh();
+        delay();
         b = (b << 1) | gpio_get_level((gpio_num_t)sda);
         sclLow();
     }
     gpio_set_level((gpio_num_t)sda, ack ? 0 : 1);
-    delay(slow);
-    if (!sclHigh(slow)) return false;
-    delay(slow);
+    delay();
+    sclHigh();
+    delay();
     sclLow();
     sdaHigh();
-    return true;
+    return b;
 }
 
 static bool probe(uint8_t addr) {
-    const bool slow = addr == SCD30_ADDRESS;
-    bool ok = start(slow) && writeByte(addr << 1, slow);
-    stop(slow);
+    bool ok = start() && writeByte(addr << 1);
+    stop();
     return ok;
 }
 
 static bool sendBytes(uint8_t addr, const uint8_t* data, size_t len, bool withStop) {
-    const bool slow = addr == SCD30_ADDRESS;
-    bool ok = start(slow) && writeByte(addr << 1, slow);
-    for (size_t i = 0; ok && i < len; i++) ok = writeByte(data[i], slow);
-    if (!ok || withStop) stop(slow);
+    bool ok = start() && writeByte(addr << 1);
+    for (size_t i = 0; ok && i < len; i++) ok = writeByte(data[i]);
+    if (!ok || withStop) stop();
     return ok;
 }
 
 static bool receive(uint8_t addr, uint8_t* data, size_t len) {
-    const bool slow = addr == SCD30_ADDRESS;
-    bool ok = start(slow) && writeByte((addr << 1) | 1, slow);
-    for (size_t i = 0; ok && i < len; i++) ok = readByte(i + 1 < len, data[i], slow);
-    stop(slow);
+    bool ok = start() && writeByte((addr << 1) | 1);
+    if (ok)
+        for (size_t i = 0; i < len; i++) data[i] = readByte(i + 1 < len);
+    stop();
     return ok;
 }
 }  // namespace soft

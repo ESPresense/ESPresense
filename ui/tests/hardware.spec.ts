@@ -184,13 +184,14 @@ test.describe('Hardware Settings Page', () => {
 		await pinOf(page, 'LED 1:').selectOption('5');
 		const scd30 = page.locator('select[name="SCD30_I2c_Bus"]');
 		await expect(scd30).toHaveValue('0');
-		await scd30.selectOption('3');
+		await expect(scd30.locator('option[value="3"]')).toHaveCount(0);
+		await scd30.selectOption('1');
 
 		// Submit form
 		const initialGetCount = getCallCount;
 		const savedSettings = page.waitForRequest((request) => request.url().endsWith('/wifi/hardware') && request.method() === 'POST');
 		await page.locator('button[type="submit"]').click();
-		expect(new URLSearchParams((await savedSettings).postData()!).get('SCD30_I2c_Bus')).toBe('3');
+		expect(new URLSearchParams((await savedSettings).postData()!).get('SCD30_I2c_Bus')).toBe('1');
 
 		// Wait for save and retry cycle to finish by observing GET retries
 		await expect(async () => {
