@@ -59,13 +59,15 @@ float decode(const uint8_t* value) {
 }  // namespace
 
 void ConnectToWifi(bool) {
-#if !CONFIG_IDF_TARGET_ESP32
-    bus = I2C::busSetting("SCD30_I2c_Bus", "I2C Bus", HAS_I2C_BUS_2 ? 2 : 1);
-#endif
+    bus = I2C::busSetting("SCD30_I2c_Bus");
 }
 
 void Setup() {
     if (!bus || !I2C::started(bus)) return;
+#if CONFIG_IDF_TARGET_ESP32
+    Log.println("[SCD30] The original ESP32 cannot support the required clock stretch");
+    return;
+#endif
     i2c_master_bus_handle_t controller;
     if (i2c_master_get_bus_handle(bus - 1, &controller) != ESP_OK) return;
     i2c_device_config_t config = {};

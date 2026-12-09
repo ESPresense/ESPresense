@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { firmwareInfo, hardwareSettings } from '#lib/stores.js';
+    import { hardwareSettings } from '#lib/stores.js';
     import { saveSettingsWithRetry } from '#lib/utils/settings.js';
     import JsonList from '#lib/components/JsonList.svelte';
     import PinSelect from '#lib/components/PinSelect.svelte';
@@ -556,23 +556,19 @@
             </label>
             </p>
         </div>
-        {#if $hardwareSettings.values['SCD30_I2c_Bus'] != null}
-            <h4>SCD30 - CO₂, Temperature and Humidity Sensor (0x61):</h4>
-            <div class="mb-4 flex items-end gap-4">
-                <p class="mb-0 min-w-0 flex-1">
-                <label>
-                    I2C Bus:<br />
-                    <select name="SCD30_I2c_Bus" bind:value={$hardwareSettings.values['SCD30_I2c_Bus']}>
-                        <option value="0">None</option>
-                        <option value="1">Bus 1</option>
-                        {#if $firmwareInfo.firm.startsWith("esp32s3")}
-                            <option value="2">Bus 2</option>
-                        {/if}
-                    </select>
-                </label>
-                </p>
-            </div>
-        {/if}
+        <h4>SCD30 - CO₂, Temperature and Humidity Sensor (0x61):</h4>
+        <div class="mb-4 flex items-end gap-4">
+            <p class="mb-0 min-w-0 flex-1">
+            <label>
+                I2C Bus:<br />
+                <select name="SCD30_I2c_Bus" bind:value={$hardwareSettings.values['SCD30_I2c_Bus']}>
+                    <option value="0">None</option>
+                    <option value="1">Bus 1</option>
+                    <option value="2">Bus 2</option>
+                </select>
+            </label>
+            </p>
+        </div>
         <h4>SCD4x - CO₂, Temperature and Humidity Sensor:</h4>
         <div class="mb-4 flex items-end gap-4">
             <p class="mb-0 min-w-0 flex-1">
