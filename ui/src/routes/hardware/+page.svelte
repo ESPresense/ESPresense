@@ -556,6 +556,20 @@
             </label>
             </p>
         </div>
+        <h4>SCD30 - CO₂, Temperature and Humidity Sensor (0x61):</h4>
+        <p>Supported on ESP32-C3, ESP32-C6 and ESP32-S3. Choose a hardware I2C bus available on your board.</p>
+        <div class="mb-4 flex items-end gap-4">
+            <p class="mb-0 min-w-0 flex-1">
+            <label>
+                I2C Bus:<br />
+                <select name="SCD30_I2c_Bus" bind:value={$hardwareSettings.values['SCD30_I2c_Bus']}>
+                    <option value="0">None</option>
+                    <option value="1">Bus 1</option>
+                    <option value="2">Bus 2</option>
+                </select>
+            </label>
+            </p>
+        </div>
         <h4>SCD4x - CO₂, Temperature and Humidity Sensor:</h4>
         <div class="mb-4 flex items-end gap-4">
             <p class="mb-0 min-w-0 flex-1">
