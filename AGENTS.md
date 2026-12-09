@@ -15,8 +15,9 @@
 * Host unit tests: `./test/run.sh`. What every gate checks and what it misses: TESTING.md.
 * HIL (`.crow/hil.yml`) runs 180s per device on a PR, 1h on a push to main, and 4h on the
   nightly cron. A memory or stability change needs the long run to prove anything, so ask for one:
-  push the branch as `soak/<name>`, or put `[soak]` in the PR title (on pull_request events
-  CI_COMMIT_MESSAGE is the PR title, not the head commit) and push any commit.
+  open the PR from a `soak/<name>` branch, or put `[soak]` in the PR title (on pull_request events
+  CI_COMMIT_MESSAGE is the PR title, not the head commit) and push any commit. Pushing a `soak/*`
+  branch with no PR runs nothing.
 
 ## HIL pipeline (CrowCI)
 
