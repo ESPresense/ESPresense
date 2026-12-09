@@ -11,5 +11,7 @@ An ESP32 based presence detection node for use with the [Home Assistant](https:/
 
 **Building:** [building](./BUILDING.md).
 
+**Testing:** [testing](./TESTING.md) — what CI checks, and what it doesn't.
+
 **Release Notes:** [changelog](./CHANGELOG.md).
 # trigger CI

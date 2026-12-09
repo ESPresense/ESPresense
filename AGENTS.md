@@ -12,11 +12,12 @@
 * UI-only changes: skip the flash. `cd ui && ESPRESENSE_DEVICE=<ip> npm run dev` serves the live
   UI with hot reload and proxies `/json`, `/wifi`, `/restart` and `/ws` to that node. Flash once
   the UI is done (the firmware embeds the built UI).
-* Host unit tests: `./test/run.sh`.
-* HIL (`.crow/hil.yml`) runs 180s per device on a PR and 4h on main and the nightly
-  cron. A memory or stability change needs the long run to prove anything, so ask for one:
-  push the branch as `soak/<name>`, or put `[soak]` in the PR title (on pull_request events
-  CI_COMMIT_MESSAGE is the PR title, not the head commit) and push any commit.
+* Host unit tests: `./test/run.sh`. What every gate checks and what it misses: TESTING.md.
+* HIL (`.crow/hil.yml`) runs 180s per device on a PR, 1h on a push to main, and 4h on the
+  nightly cron. A memory or stability change needs the long run to prove anything, so ask for one:
+  open the PR from a `soak/<name>` branch, or put `[soak]` in the PR title (on pull_request events
+  CI_COMMIT_MESSAGE is the PR title, not the head commit) and push any commit. Pushing a `soak/*`
+  branch with no PR runs nothing.
 
 ## HIL pipeline (CrowCI)
 
