@@ -149,6 +149,7 @@ const int BleFingerprint::get1mRssi() const {
 }
 
 void BleFingerprint::fingerprint(const Ble::Advert *advertisedDevice) {
+    FieldLock lock;  // publish the reset and decoded fields together; setId() can re-enter
     // Telemetry belongs to this advertisement, never a previous successful decode.
     sensorReading = BleSensorReading{};
     if (advertisedDevice->haveName()) {
