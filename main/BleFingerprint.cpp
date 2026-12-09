@@ -340,7 +340,8 @@ void BleFingerprint::fingerprintServiceData(const Ble::Advert *advertisedDevice,
             if (d[0] == 0x10 && strServiceData.length() >= 2 && strServiceData.length() <= 18) {  // URL frame
                 bcnRssi = eddystone1mRssi((int8_t)d[1]);
             } else if (d[0] == 0x20 && strServiceData.length() >= 6) {  // TLM frame
-                sensorReading.mv = (d[2] << 8) | d[3];
+                const uint16_t tlmVoltage = (d[2] << 8) | d[3];
+                if (tlmVoltage) sensorReading.mv = tlmVoltage;
                 sensorReading.temp = (int8_t)d[4] + d[5] / 256.0f;
             } else if (d[0] == 0x00 && strServiceData.length() >= 18) {  // UID frame
                 bcnRssi = eddystone1mRssi((int8_t)d[1]);

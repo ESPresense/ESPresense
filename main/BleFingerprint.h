@@ -30,6 +30,7 @@
 #define ID_TYPE_AD short(10)
 #define ID_TYPE_SD short(15)
 #define ID_TYPE_MD short(20)
+#define ID_TYPE_BTHOME short(25)  // fallback for nameless sensors; names and public MACs win
 #define ID_TYPE_MISC short(30)
 #define ID_TYPE_FINDMY short(32)
 #define ID_TYPE_NAME short(35)
@@ -40,7 +41,6 @@
 #define ID_TYPE_GARMIN short(107)
 #define ID_TYPE_MIKROTIK short(108)
 #define ID_TYPE_MITHERM short(110)
-#define ID_TYPE_BTHOME short(110)
 #define ID_TYPE_MIFIT short(115)
 #define ID_TYPE_EXPOSURE short(120)
 #define ID_TYPE_SMARTTAG short(121)
