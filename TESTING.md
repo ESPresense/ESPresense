@@ -18,7 +18,7 @@ than a description, and we will take it even with no fix attached.
 . ~/esp/esp-idf/export.sh    # test/run.sh refuses to start without IDF_PATH
 ./test/run.sh                # host unit tests, no hardware needed, seconds
 cd ui && npm install && npm run check && npm run test:unit
-npx playwright install --with-deps chromium   # once per machine; see ui/tests/README.md
+npx playwright install --with-deps chromium   # again after a Playwright update; see ui/tests/README.md
 npm test                                      # Playwright, builds and serves the UI itself
 ```
 
@@ -37,15 +37,16 @@ without one. To test on your own board, flash it:
 | Firmware build | `build.yml` | every PR, push to `main`, tag | All 11 envs compile, and each `espresense.bin` fits the 1920 KB OTA partition |
 | Host unit tests | `build.yml` (`native-tests`) | every PR, push to `main`, tag | `./test/run.sh` — 15 suites, 125 test cases |
 | HIL | `.crow/hil.yml` | every PR, push to `main`, nightly cron | Four real boards boot, provision, scan, serve `/json`, and stay up under a BLE flood |
-| UI unit | `ui-tests.yml` | PR / push touching `ui/` | `svelte-check` type pass, then 4 vitest specs under `ui/src` in jsdom |
-| UI end-to-end | `ui-tests.yml` | PR / push touching `ui/` | 11 Playwright specs in Chromium against a real production build on `:4173` |
+| UI unit | `ui-tests.yml` | PR / push to `main` touching `ui/` | `svelte-check` type pass, then 4 vitest specs under `ui/src` in jsdom |
+| UI end-to-end | `ui-tests.yml` | PR / push to `main` touching `ui/` | 11 Playwright specs in Chromium against a real production build on `:4173` |
 | HA discovery docs | `ha-discovery.yml` | every PR, push to `main` | Firmware's discovery entities match the published docs — checks out `ESPresense.com` and diffs against it |
-| Project lint rules | `ast-grep.yml` | PR / push touching `*.cpp`, `*.h`, `*.ino` or the rules | `ast-grep scan` over `main/` and `components/` using `.ast-grep/rules/` |
+| Project lint rules | `ast-grep.yml` | PR / push to `main` touching `*.cpp`, `*.h`, `*.ino` or the rules | `ast-grep scan` over `main/` and `components/` using `.ast-grep/rules/` |
 | Stack usage | `stack-usage.yml` | every PR, push to `main` | Builds `esp32s3`, then `tools/check_stack_allocations.py` reads the ELF's DWARF and fails on any project-code stack array over 512 bytes |
-| Security scan | `flawfinder-analysis.yml` | every PR, push to `main` | flawfinder results uploaded to the Security tab |
+| Security scan | `flawfinder-analysis.yml` | every PR, push to `main` | flawfinder results uploaded to the Security tab; findings are advisory |
 
-All of the above are ordinary failing checks, not advisory. The one deliberate exception is the
-manual `esp32c6-verbose` HIL step, which carries `failure: ignore`.
+All of the above are ordinary failing checks, with two exceptions. Flawfinder runs without
+`--error-level`, so its findings land in the Security tab and never fail the job; only a scanner
+or upload error does. And the manual `esp32c6-verbose` HIL step carries `failure: ignore`.
 
 ### Host unit tests
 
@@ -89,9 +90,11 @@ Run length depends on the event:
 | Nightly cron | 4 h |
 | `soak/*` branch, or `[soak]` in the PR title | 4 h |
 
-A memory or stability change needs the long run to prove anything, so ask for one: push the branch
-as `soak/<name>`, or put `[soak]` in the PR title and push any commit. On a `pull_request` event
-the message CI reads is the PR title, not the head commit subject.
+A memory or stability change needs the long run to prove anything, so ask for one: open the PR
+from a `soak/<name>` branch, or put `[soak]` in the PR title and push any commit. Either way it
+takes an open PR — HIL only starts on pushes to `main`, so pushing a `soak/*` branch on its own
+runs nothing. On a `pull_request` event the message CI reads is the PR title, not the head commit
+subject.
 
 When a HIL step fails, its exit code says which check tripped:
 
@@ -114,8 +117,9 @@ checkable in the files cited.
 - **Leak detection does not run on an ordinary PR.** `hil_monitor.py` ignores the first 120 s,
   samples `/json/tele` once a minute, needs five samples at each end, and skips the verdict
   entirely below a 1800 s run. The default 180 s PR run therefore says nothing about heap slope:
-  without a soak, a leak lands on `main` and is caught by the hourly push or the nightly cron
-  afterwards. This is the lever — a PR that could plausibly leak should be soaked (`soak/*` branch
+  without a soak, a leak lands on `main` and the best case is that the 1 h run on the push to
+  `main` or the nightly cron catches it afterwards. Even those only fail on a median drop of more
+  than 25%, so a slow leak can pass both. This is the lever — a PR that could plausibly leak should be soaked (`soak/*` branch
   or `[soak]` in the title), which runs 4 h and can fail on exit 8 like any other long run.
 - **`-cdc` variants are never flashed.** All three compile and are size-checked in CI, and no
   board in the rack runs them. A USB-console-only regression would ship.
@@ -138,7 +142,9 @@ checkable in the files cited.
 - **M5Stick/M5Atom and Macchina A0 have no build of their own to test.** They are board templates
   on the `esp32` build; see [PLATFORM_ROADMAP.md](PLATFORM_ROADMAP.md). `test_native_template`
   covers template parsing, not any particular board's pin map.
-- **No test covers OTA update or the web installer.** Those live in
+- **No test covers OTA update or the web installer.** The firmware side of OTA is
+  `main/Updater.cpp` and `main/EspOta.cpp` in this repo, and nothing exercises it — HIL flashes
+  over serial. The web installer and its firmware manifests live in
   [ESPresense.com](https://github.com/ESPresense/ESPresense.com), which has its own manifest probe.
 
 ## Adding a test
@@ -147,6 +153,11 @@ A host test is one `.cpp` file in a new `test/test_native_<name>/` directory. `t
 the directory, so there is nothing to register — no CMake entry, no workflow edit. Include the
 header you are testing from `main/` directly, write Unity `RUN_TEST` cases, and run
 `./test/run.sh`. Copy the closest existing suite for the shape.
+
+That holds for header-only logic. A test that compiles a driver `.cpp` from `main/` needs a case
+in `test/run.sh` as well: `test_native_ahtx0` is special-cased there to copy `main/AHTX0.cpp` out
+of `main/`, add it to the sources, and pass `-DSENSORS` plus its `stubs/` include path. Copying
+that suite without adding a matching case to `test/run.sh` will not build.
 
 If the logic you want to pin is tangled up with hardware, say so on the PR. Pulling a pure
 function out so it can be tested on the host is a change we will take on its own.
