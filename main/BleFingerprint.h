@@ -8,6 +8,7 @@
 #include <string>
 
 #include "Ble.h"
+#include "BleSensorReading.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "util.h"
@@ -40,6 +41,7 @@
 #define ID_TYPE_GARMIN short(107)
 #define ID_TYPE_MIKROTIK short(108)
 #define ID_TYPE_MITHERM short(110)
+#define ID_TYPE_BTHOME short(110)
 #define ID_TYPE_MIFIT short(115)
 #define ID_TYPE_EXPOSURE short(120)
 #define ID_TYPE_SMARTTAG short(121)
@@ -169,7 +171,7 @@ class BleFingerprint {
     void fingerprintServiceAdvertisements(const Ble::Advert *advertisedDevice, size_t serviceAdvCount, bool haveTxPower, int8_t txPower);
     void fingerprintServiceData(const Ble::Advert *advertisedDevice, size_t serviceDataCount, bool haveTxPower, int8_t txPower);
     void fingerprintManufactureData(const Ble::Advert *advertisedDevice, bool haveTxPower, int8_t txPower);
-    void teltonikaEye(const std::string &manufacturerData);
+    void applySensorReading(const BleSensorReading &reading);
 };
 
 #endif

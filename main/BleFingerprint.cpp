@@ -9,11 +9,10 @@
 
 #include "BleFingerprintCollection.h"
 #include "BleUuids.h"
-#include "GoveeH5105.h"
+#include "BleSensorParser.h"
 #include "Logger.h"
 #include "MiFloraHandler.h"
 #include "NameModelHandler.h"
-#include "TeltonikaEye.h"
 #include "defaults.h"
 #include "globals.h"
 #include "mbedtls/aes.h"
@@ -298,6 +297,12 @@ void BleFingerprint::fingerprintServiceData(const Ble::Advert *advertisedDevice,
 #ifdef VERBOSE
         Log.printf("Verbose | %s | %-58s%.1fdBm SD: %s/%s\n", getMac().c_str(), getId().c_str(), rssi, Ble::uuidStr(uuid).c_str(), hexStr(strServiceData).c_str());
 #endif
+        BleSensorReading reading;
+        if (uuid.u.type == BLE_UUID_TYPE_16 &&
+            parseBleSensorServiceData(uuid.u16.value, (const uint8_t *)strServiceData.data(), strServiceData.size(), reading)) {
+            applySensorReading(reading);
+            setId("bthome:" + getMac(), ID_TYPE_BTHOME);
+        }
         if (Ble::uuidEq(uuid, exposureUUID)) {  // found COVID-19 exposure tracker
             bcnRssi = BleFingerprintCollection::rxRefRssi + EXPOSURE_TX;
             setId("exp:" + toStr((unsigned)strServiceData.length()), ID_TYPE_EXPOSURE);
@@ -365,16 +370,10 @@ void BleFingerprint::fingerprintManufactureData(const Ble::Advert *advertisedDev
     if (strManufacturerData.length() >= 2) {
         const auto *d = (const uint8_t *)strManufacturerData.data();
         std::string manuf = Sprintf("%02x%02x", d[1], d[0]);
-        GoveeH5105 govee;
-        if (manuf == "0001" && parseGoveeH5105(advertisedDevice->haveName() ? advertisedDevice->getName() : getName(),
-                            d, strManufacturerData.size(), govee)) {
-            battery = govee.battery;
-            if (govee.valid) {
-                temp = govee.temp;
-                humidity = govee.humidity;
-            }
+        BleSensorReading reading;
+        if (parseBleSensorManufacturerData(d, strManufacturerData.size(), reading)) {
+            applySensorReading(reading);
         }
-        if (manuf == "089a") teltonikaEye(strManufacturerData);  // telemetry only; id falls through to md:
 
         if (manuf == "004c")  // Apple
         {
@@ -442,13 +441,12 @@ void BleFingerprint::fingerprintManufactureData(const Ble::Advert *advertisedDev
     }
 }
 
-void BleFingerprint::teltonikaEye(const std::string &manufacturerData) {
-    TeltonikaEye e;
-    if (!parseTeltonikaEye((const uint8_t *)manufacturerData.data(), manufacturerData.size(), e)) return;
-    lowBattery = e.lowBattery;
-    if (e.hasVoltage) mv = e.mv;
-    if (e.hasTemp) temp = e.temp;
-    if (e.hasHumidity) humidity = e.humidity;
+void BleFingerprint::applySensorReading(const BleSensorReading &reading) {
+    if (isfinite(reading.temp)) temp = reading.temp;
+    if (isfinite(reading.humidity)) humidity = reading.humidity;
+    if (reading.mv) mv = reading.mv;
+    if (reading.battery != 0xff) battery = reading.battery;
+    if (reading.lowBattery >= 0) lowBattery = reading.lowBattery;
 }
 
 bool BleFingerprint::seen(const Ble::Advert *advertisedDevice) {

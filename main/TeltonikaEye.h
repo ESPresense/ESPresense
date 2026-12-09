@@ -13,40 +13,33 @@
 // bit2/bit3 (magnet present/state) and bit6 (low battery) carry no bytes.
 #include <cstddef>
 #include <cstdint>
+#include "BleSensorReading.h"
 
-struct TeltonikaEye {
-    bool hasTemp = false, hasHumidity = false, hasVoltage = false;
-    bool lowBattery = false;
-    float temp = 0;
-    uint8_t humidity = 0;
-    uint16_t mv = 0;
-};
-
-// False unless data is a protocol 1 EYE frame with a flags byte; a field cut short by the frame
-// end is left unset rather than read past it.
-inline bool parseTeltonikaEye(const uint8_t* d, size_t len, TeltonikaEye& out) {
-    out = TeltonikaEye{};
+// Reject incomplete fields and invalid humidity without returning partial readings.
+inline bool parseTeltonikaEye(const uint8_t* d, size_t len, BleSensorReading& out) {
+    out = BleSensorReading{};
     if (len < 4 || d[0] != 0x9a || d[1] != 0x08 || d[2] != 0x01) return false;
     const uint8_t flags = d[3];
-    out.lowBattery = flags & 0x40;
+    BleSensorReading reading;
+    reading.lowBattery = (flags & 0x40) != 0;
     size_t i = 4;
     if (flags & 0x01) {
-        if (i + 2 > len) return true;
-        out.temp = int16_t((d[i] << 8) | d[i + 1]) / 100.0f;
-        out.hasTemp = true;
+        if (i + 2 > len) return false;
+        reading.temp = int16_t((d[i] << 8) | d[i + 1]) / 100.0f;
         i += 2;
     }
     if (flags & 0x02) {
-        if (i + 1 > len) return true;
-        out.humidity = d[i];
-        out.hasHumidity = true;
+        if (i + 1 > len || d[i] > 100) return false;
+        reading.humidity = d[i];
         i += 1;
     }
     if (flags & 0x10) i += 2;
     if (flags & 0x20) i += 3;
-    if ((flags & 0x80) && i + 1 <= len) {
-        out.mv = 2000 + d[i] * 10;
-        out.hasVoltage = true;
+    if (flags & 0x80) {
+        if (i + 1 > len) return false;
+        reading.mv = 2000 + d[i++] * 10;
     }
+    if (i != len) return false;
+    out = reading;
     return true;
 }
