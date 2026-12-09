@@ -1,0 +1,22 @@
+name: Stack Usage Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  IDF_VERSION: v5.4.4
+
+jobs:
+  stack-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and check stack buffers
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: ${{ env.IDF_VERSION }}
+          command: |
+            ./build.sh esp32s3 build &&
+            python tools/check_stack_allocations.py build/esp32s3/espresense.elf

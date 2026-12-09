@@ -12,6 +12,7 @@ when:
 labels:
   backend: docker
   platform: linux/amd64
+  hil: "true"
 
 variables:
   # One command block for all four devices. Everything device-specific comes from the

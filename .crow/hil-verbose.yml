@@ -8,6 +8,7 @@ when:
 labels:
   backend: docker
   platform: linux/amd64
+  hil: "true"
 
 steps:
   - name: test-esp32-verbose

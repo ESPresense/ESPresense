@@ -35,12 +35,13 @@ without one. To test on your own board, flash it:
 | Gate | Workflow | Runs on | What it asserts |
 |---|---|---|---|
 | Firmware build | `build.yml` | every PR, push to `main`, tag | All 11 envs compile, and each `espresense.bin` fits the 1920 KB OTA partition |
-| Host unit tests | `build.yml` (`native-tests`) | every PR, push to `main`, tag | `./test/run.sh` — 14 suites, 118 assertions |
-| HIL | `.woodpecker/hil.yml` | every PR, push to `main`, nightly cron | Four real boards boot, provision, scan, serve `/json`, and stay up under a BLE flood |
+| Host unit tests | `build.yml` (`native-tests`) | every PR, push to `main`, tag | `./test/run.sh` — 15 suites, 125 test cases |
+| HIL | `.crow/hil.yml` | every PR, push to `main`, nightly cron | Four real boards boot, provision, scan, serve `/json`, and stay up under a BLE flood |
 | UI unit | `ui-tests.yml` | PR / push touching `ui/` | `svelte-check` type pass, then 4 vitest specs under `ui/src` in jsdom |
 | UI end-to-end | `ui-tests.yml` | PR / push touching `ui/` | 11 Playwright specs in Chromium against a real production build on `:4173` |
 | HA discovery docs | `ha-discovery.yml` | every PR, push to `main` | Firmware's discovery entities match the published docs — checks out `ESPresense.com` and diffs against it |
 | Project lint rules | `ast-grep.yml` | PR / push touching `*.cpp`, `*.h`, `*.ino` or the rules | `ast-grep scan` over `main/` and `components/` using `.ast-grep/rules/` |
+| Stack usage | `stack-usage.yml` | every PR, push to `main` | Builds `esp32s3`, then `tools/check_stack_allocations.py` reads the ELF's DWARF and fails on any project-code stack array over 512 bytes |
 | Security scan | `flawfinder-analysis.yml` | every PR, push to `main` | flawfinder results uploaded to the Security tab |
 
 All of the above are ordinary failing checks, not advisory. The one deliberate exception is the
@@ -67,6 +68,7 @@ a reproducer should usually land.
 | `test_native_ibeacon` | iBeacon parser keying a second fingerprint per UUID on one MAC (#2492) |
 | `test_native_teltonika_eye` | Teltonika EYE manufacturer data (#2490) |
 | `test_native_cse7766` | CSE7766 frame decoding (Athom plugs) |
+| `test_native_ahtx0` | AHT20 calibration status after a NACK (#2680) — the driver compiled against host stubs |
 
 ### HIL
 
@@ -74,7 +76,9 @@ Each of the four base envs (`esp32`, `esp32c3`, `esp32c6`, `esp32s3`) is flashed
 provisioned over Improv, and then monitored by `hil_monitor.py` from
 [ESPresense/firmware-tester](https://github.com/ESPresense/firmware-tester), while a BLE load
 generator floods the area at 40 adverts/s from a 1024-address pool. A board is held under `flock`,
-so runs queue rather than collide.
+so runs queue rather than collide. The steps are pinned to the rack's hardware agent (`labels:`
+in `.crow/hil.yml`); without the pin the scheduler can hand them to an agent with no boards,
+where every step fails instantly with no useful log.
 
 Run length depends on the event:
 
@@ -115,7 +119,7 @@ checkable in the files cited.
   or `[soak]` in the title), which runs 4 h and can fail on exit 8 like any other long run.
 - **`-cdc` variants are never flashed.** All three compile and are size-checked in CI, and no
   board in the rack runs them. A USB-console-only regression would ship.
-- **`-verbose` variants get no automatic HIL.** `.woodpecker/hil-verbose.yml` is `event: manual`
+- **`-verbose` variants get no automatic HIL.** `.crow/hil-verbose.yml` is `event: manual`
   only, by design — the log volume stalled the agent once. `esp32c6-verbose` is additionally
   `failure: ignore`.
 - **One board per chip, and the silicon revision is not recorded.** HIL proves "this chip family

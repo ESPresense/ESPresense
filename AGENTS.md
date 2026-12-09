@@ -13,7 +13,7 @@
   UI with hot reload and proxies `/json`, `/wifi`, `/restart` and `/ws` to that node. Flash once
   the UI is done (the firmware embeds the built UI).
 * Host unit tests: `./test/run.sh`. What every gate checks and what it misses: TESTING.md.
-* HIL (`.woodpecker/hil.yml`) runs 180s per device on a PR, 1h on a push to main, and 4h on the
+* HIL (`.crow/hil.yml`) runs 180s per device on a PR, 1h on a push to main, and 4h on the
   nightly cron. A memory or stability change needs the long run to prove anything, so ask for one:
   push the branch as `soak/<name>`, or put `[soak]` in the PR title (on pull_request events
   CI_COMMIT_MESSAGE is the PR title, not the head commit) and push any commit.
@@ -26,7 +26,7 @@ path segment of the `CrowCI pr - hil` link in `gh pr checks`. PRs from forks sit
 approval until `crow pipeline approve` is run.
 
 `crow` is the successor to Woodpecker and speaks the same protocol, so every Woodpecker
-reference still applies to Crow: the config lives in `.woodpecker/*.yml`, and the `WOODPECKER_*`
+reference still applies to Crow: the config lives in `.crow/*.yml`, and the `WOODPECKER_*`
 env vars (`CI_COMMIT_MESSAGE`, `CI_PIPELINE_EVENT`, ...) are what the steps see. `crow` also
 accepts `WOODPECKER_SERVER`/`WOODPECKER_TOKEN` as aliases for its own.
 
