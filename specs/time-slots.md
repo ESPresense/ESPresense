@@ -1,30 +1,38 @@
 # Device reporting time slots
 
-Nodes that hear the same BLE device should have regular opportunities to report it at the same time. Different devices should be spread across the reporting period so a node can send their observations without one large MQTT burst.
+Receivers that hear the same BLE device should have a regular opportunity to report it at the same time. Devices with different IDs share the MQTT load across the reporting period. An individual receiver may report early when its estimated range changes. Other receivers can join that opportunity if they independently have something to report.
 
 ## Regular reports
 
-* Use a repeating UTC schedule. Every node with the same reporting period and resolved device ID derives the same phase. Boot time, receiver identity, discovery order and the actual time of the previous publish do not affect that phase.
-* At each regular slot, a node with a new observation can report the device once. A node that heard nothing new can stay silent. A sighting may be reported immediately on discovery. Subsequent regular reports follow the device's phase.
-* Processing a slot consumes it, including when the clock is exactly on the boundary. A late pass through the reporting loop may send once. It must advance to a future slot without replaying missed opportunities. After a clock correction, ID change or period change, recalculate eligibility on the applicable grid.
-* A zero reporting period disables slot throttling. For positive periods, slot alignment requires a synchronized clock. A node awaiting clock sync may continue best-effort reporting and must join the shared grid once its clock is valid.
+For a positive reporting period `P` (`skip_ms`, in integer milliseconds), the regular boundaries are `k × P + phase` milliseconds since the Unix epoch. Use the exact UTF-8 bytes of the resolved device ID as published, including case and any prefix. Starting at 5381, update the unsigned 32-bit hash for each byte with `h = 33 × h + byte`, wrapping at 32 bits. The slot number is `h % 64` and the phase is `slot × floor(P / 64)`. An empty ID has slot zero. Keep this mapping stable across firmware versions. For example, with a 5000 ms period, `watch:alice` has slot 20 and phase 1560 ms.
+
+* At a regular boundary, report once if the receiver has a fresh observation since its previous report for the device. A receiver that heard nothing new can stay silent. An immediate discovery report is unscheduled.
+* Processing a boundary consumes it, including at the exact millisecond it falls due. The next regular boundary is strictly in the future. Boot time, discovery order, and the actual time of a publish cannot shift the device's phase.
+* A zero period disables slot throttling. A node awaiting clock sync may report without a slot. After clock sync, or an ID or schedule change, join the shared grid with new observations. A backward clock correction cannot reopen a consumed boundary.
 
 ## Early reports
 
-A node may send a fresh observation before the next regular slot when its local estimated range changes enough to meet the configured threshold. This is a hint from one receiver. A person can walk toward one node while remaining at nearly constant range from another.
+A change in range is local to one receiver. A person can walk toward one node while staying at nearly constant range from another. Every receiver uses the same intermediate boundaries. Only the decision to send at one of them is local.
 
-* An early report uses an intermediate opportunity on the same device's grid. The configured limit bounds how often the node can report early. Even when RSSI fluctuates on every advert, each intermediate opportunity permits at most one report per node and device.
-* An early report leaves the next regular boundary in place. If the node hears another advert before that boundary, the regular report is still due. Disabling early reporting leaves the regular schedule intact.
-* A scheduling boundary describes when a report is due. A receiver may hear its last advert earlier, its RSSI filter may include older adverts, and MQTT delivery may be later. Consumers that group observations need the scheduled UTC boundary, regular or early designation, and the actual capture times supporting the estimate (first and last for a filtered value). A retry retains the original times.
+* Divide each regular period into `D` parts, where `D` is the configured `max_divisor`, capped at the number of whole milliseconds in the period. After regular boundary `R`, the intermediate boundaries are `R + floor(j × P / D)` for `j = 1 … D − 1`. The next regular boundary is still `R + P`.
+* A positive `skip_dist` enables an early report when a fresh estimate differs from the last reported range by at least that distance. Evaluate at the intermediate boundary. Threshold crossings between boundaries do not create more opportunities. A nonpositive threshold disables early reports. Even with noise on every advert, each receiver can emit at most `D − 1` early reports per device per regular period.
+* An early report leaves the next regular boundary in place. If a receiver hears another advert before that boundary, it can report there. Receivers that stay quiet during an intermediate opportunity can still join the next regular one.
+
+## Timing on the report
+
+Publish the scheduled UTC boundary, its regular or early designation, and the first and last capture times contributing to the estimate. Also identify the schedule (period and subdivision count) so a consumer can distinguish a settings change. Capture time is when the node received the advert. A filter that includes older adverts retains their actual capture span. For a single advert the two capture times coincide. Existing device topics and measurement fields remain usable by legacy subscribers. Discovery, unsynchronized and unthrottled reports carry no scheduled boundary.
+
+The latest contributing advert must fall in the interval ending at the reported boundary, start inclusive and end exclusive. A regular report covers the preceding regular period. An early report covers the preceding subdivision. An advert captured exactly at a boundary belongs to the following interval. If the loop missed multiple regular boundaries, consider only the most recent elapsed regular one for catch-up. Send at most once, using an observation eligible for that boundary and its original times. Leave subsequent observations for their own opportunity. A retry keeps the original boundary and capture times.
 
 ## Acceptance examples
 
-Consider a device whose regular slot falls at 1.200 s and repeats every five seconds. In this example, 3.700 s is an enabled intermediate opportunity.
+For `watch:alice`, use a 5000 ms period and two subdivisions. Regular boundaries fall at 1.560, 6.560 and 11.560 s. The first intermediate boundary after 1.560 s is 4.060 s.
 
 | Event | Expected firmware behavior |
 | --- | --- |
-| Two nodes boot at different times and resolve the same ID through different preliminary fingerprints. | With matching settings and synchronized clocks, both have regular slots at 1.200, 6.200 and 11.200 s. |
-| A emits a regular report exactly at 1.200 s and hears the next advert at 1.220 s. Early reporting is disabled. | The next regular report is due at 6.200 s. |
-| Only A crosses the early threshold. It reports at 3.700 s. Both A and B hear the device again before 6.200 s. | B can stay silent at 3.700 s. Both nodes remain eligible for the 6.200 s regular slot. |
-| A stationary device's estimated range fluctuates several times around one early opportunity. | A node emits at most one report for that opportunity. |
-| A node misses two regular boundaries and resumes mid-period. | It may publish its pending observation once, then returns to the device's phase. |
+| Two nodes boot at different times and reach the same resolved ID through different preliminary IDs. | Both use the same regular and intermediate boundaries. |
+| A sends exactly at 1.560 s and hears the next advert at 1.580 s with early reporting disabled. | Its next regular report is due at 6.560 s. |
+| A crosses the early threshold repeatedly, B crosses once, and C stays below it. All hear a new advert before 4.060 s and again before 6.560 s. | A and B can each send once at 4.060 s. C stays silent there. All three can send at 6.560 s. |
+| A misses 6.560 and 11.560 s, then resumes at 12.000 s. Its pending observation was captured at 11.500 s. | Send one late regular report labeled 11.560 s with its original capture time. A capture at 11.560 s instead would belong to the next interval. |
+
+Companion defines how it handles legacy reports, closes a slot and publishes a position in its [time-slot specification](https://github.com/ESPresense/ESPresense-companion/blob/6dcae018/specs/time-slots.md).
