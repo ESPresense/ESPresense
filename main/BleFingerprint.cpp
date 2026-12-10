@@ -1,4 +1,6 @@
 #include "BleFingerprint.h"
+#include "ReportSlots.h"
+#include "NTP.h"
 
 #include "esp_crc.h"
 
@@ -123,12 +125,11 @@ bool BleFingerprint::setId(const std::string &newId, short newIdType, const std:
         hidden = newHidden;
         added = false;
         id = newId;
-        auto timeSlot = calculateTimeSlot();
-        uint64_t baseInterval = (uint64_t)BleFingerprintCollection::skipMs;
-        uint64_t offset_ms = ((uint64_t)timeSlot * (baseInterval / MAX_TIME_SLOTS));
-        uint64_t now_ms = getNowMs();
-        uint64_t current_interval_start = baseInterval ? (now_ms / baseInterval) * baseInterval : now_ms;
-        nextReportMs = current_interval_start + offset_ms;
+        slot = ReportSlots::slot(id);
+        lastReported = NAN;
+        period = -1;
+        capturedMs = pendingMs = -1;
+        reported = true;
         isNode = startsWith(newId, "node:");
     }
 
@@ -467,12 +468,19 @@ void BleFingerprint::applySensorReading(const BleSensorReading &reading) {
 }
 
 bool BleFingerprint::seen(const Ble::Advert *advertisedDevice) {
+    FieldLock lock;
+    const auto clockGeneration = NTP::generation();
+    const int64_t now = clockGeneration ? getNowMs() : esp_timer_get_time() / 1000;
+    advanceSchedule(now, clockGeneration);
     lastSeenMillis = millis();
-    reported = false;
     seenCount++;
     fingerprint(advertisedDevice);
     if (ignore || hidden) return false;
 
+    // Resolving an alias during fingerprint() may have changed the device grid.
+    if (period < 0) advanceSchedule(now, clockGeneration);
+    reported = false;
+    capturedMs = now;
     raw = advertisedDevice->getRSSI();
     if (!adaptivePercentileRSSI)
         adaptivePercentileRSSI = std::unique_ptr<AdaptivePercentileRSSI>(
@@ -501,11 +509,19 @@ bool BleFingerprint::seen(const Ble::Advert *advertisedDevice) {
 
 bool BleFingerprint::fill(JsonObject *doc) {
     FieldLock lock;
+    return fillSample(doc, sample());
+}
+
+BleFingerprint::Sample BleFingerprint::sample() const {
+    return {rssi, rssiVar, dist, distVar, sensorReading, static_cast<rssi1m_t>(get1mRssi()), rssiOffset, close};
+}
+
+bool BleFingerprint::fillSample(JsonObject *doc, const Sample &value) {
+    const auto &[rssi, rssiVar, dist, distVar, sensorReading, refRssi, rssiOffset, close] = value;
     (*doc)["mac"] = getMac();
     (*doc)["id"] = id;
     if (!name.empty()) (*doc)["name"] = name;
 
-    auto refRssi = get1mRssi();
     if (refRssi > NO_RSSI) (*doc)["rssi@1m"] = refRssi;
     if (rssi > NO_RSSI && (isnormal(rssi) || rssi == 0)) (*doc)["rssi"] = serialized(toStr(rssi));
     // rssi is corrected by rx_offset_rssi; rawRssi is the same smoothed reading before it.
@@ -533,44 +549,64 @@ bool BleFingerprint::fill(JsonObject *doc) {
     return true;
 }
 
-uint8_t BleFingerprint::calculateTimeSlot() {
-    FieldLock lock;
-    if (id.empty()) return 0;
-    uint32_t hash = 5381;  // djb2
-    for (size_t i = 0; i < id.length(); i++)
-        hash = ((hash << 5) + hash) + id[i];
-    return hash % MAX_TIME_SLOTS;
+// Called before replacing the live measurement and before polling for publication.
+// Keep the latest eligible pre-boundary snapshot while later adverts update the live filter.
+void BleFingerprint::advanceSchedule(int64_t now, uint32_t clockGeneration) {
+    const int p = std::max(0, BleFingerprintCollection::skipMs);
+    const int d = std::clamp<int>(BleFingerprintCollection::maxDivisor, 1, 10);
+    if (p != period || divisions != d || generation != clockGeneration) {
+        const bool sameGrid = p == period && divisions == d;
+        cursorMs = sameGrid ? std::max(cursorMs, now) : now;
+        period = p;
+        divisions = d;
+        generation = clockGeneration;
+        capturedMs = pendingMs = -1;
+        reported = true;
+        return;
+    }
+    if (now < cursorMs) {
+        pendingMs = capturedMs = -1;
+        reported = true;
+        return;
+    }
+    const auto due = ReportSlots::crossed(cursorMs, now, period, divisions, slot * (period / 64));
+    cursorMs = now;
+    if (!due.end) return;
+    const float threshold = BleFingerprintCollection::skipDistance;
+    const bool changedEnough = threshold > 0 && fabsf(dist - lastReported) >= threshold;
+    switch (ReportSlots::select(due, capturedMs, reported, pendingMs >= 0 && pendingRegular, changedEnough)) {
+        case ReportSlots::Selection::Keep: return;
+        case ReportSlots::Selection::Discard: pendingMs = -1; return;
+        case ReportSlots::Selection::Capture: break;
+    }
+    pendingSample = sample();
+    pendingMs = capturedMs;
+    pendingRegular = due.regular;
+#ifdef VERBOSE
+    Log.printf("Slot | %s kind=%s due=%lld capture=%lld sync=%lu motion=%.2f\n",
+               id.c_str(), due.regular ? "regular" : "early", (long long)due.end,
+               (long long)pendingMs, (unsigned long)generation,
+               adaptivePercentileRSSI ? adaptivePercentileRSSI->getMotionWeight() : 0.0f);
+#endif
 }
 
 bool BleFingerprint::report(JsonObject *doc) {
+    FieldLock lock;
     if (ignore || idType <= ID_TYPE_RAND_MAC || hidden) return false;
-    if (reported) return false;
-
-    auto maxDistance = BleFingerprintCollection::maxDistance;
-    if (maxDistance > 0 && dist > maxDistance && !isNode)
-        return false;
-
-    uint64_t now_ms = getNowMs();
-
-    if (now_ms < nextReportMs) {
-        auto movement = fabsf(dist - lastReported);
-        auto skipDistance = BleFingerprintCollection::skipDistance;
-        if (skipDistance <= 0.0f || movement < skipDistance) return false;
-
-        int64_t rounded_log2 = log2f(roundf(powf(2.0f, movement / skipDistance)));
-        uint64_t earlyReportMs = (uint64_t)BleFingerprintCollection::skipMs / std::max((int64_t)2, std::min((int64_t)BleFingerprintCollection::maxDivisor, (int64_t)BleFingerprintCollection::maxDivisor - rounded_log2));
-        if (now_ms < nextReportMs - earlyReportMs)
-            return false;
-
-        lastReported = dist;
+    const auto clockGeneration = NTP::generation();
+    advanceSchedule(clockGeneration ? getNowMs() : esp_timer_get_time() / 1000, clockGeneration);
+    if (period == 0 && !reported && capturedMs >= 0) {
+        pendingSample = sample();
+        pendingMs = capturedMs;
     }
-
-    if (!fill(doc)) return false;
-    auto skipMs = (uint64_t)BleFingerprintCollection::skipMs;
-    nextReportMs = skipMs ? now_ms - (now_ms % skipMs) + calculateTimeSlot() * (skipMs / MAX_TIME_SLOTS) : now_ms;
-    if (nextReportMs <= now_ms) nextReportMs += skipMs;
-    lastReported = dist;
-    reported = true;
+    if (pendingMs < 0) return false;
+    if (period > 0 && !pendingRegular && BleFingerprintCollection::skipDistance <= 0) return false;
+    const auto maxDistance = BleFingerprintCollection::maxDistance;
+    if (maxDistance > 0 && pendingSample.dist > maxDistance && !isNode) return false;
+    fillSample(doc, pendingSample);
+    lastReported = pendingSample.dist;
+    reported = pendingMs == capturedMs;
+    pendingMs = -1;
     return true;
 }
 

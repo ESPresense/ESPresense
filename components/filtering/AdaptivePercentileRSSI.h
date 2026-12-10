@@ -23,6 +23,7 @@ public:
 
     void addMeasurement(float rssi);
     float getFilteredRSSI() const { return estimate.rssi; }
+    float getMotionWeight() const { return estimate.motion; }
     float getDistanceVariance(float refRSSI, float pathLossExponent);
     float getRSSIVariance();
     float getMedianIQR(float k = 1.5f);

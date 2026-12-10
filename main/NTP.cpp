@@ -1,13 +1,15 @@
 #include "NTP.h"
 
 #include <ctime>
+#include <atomic>
 
 #include "Logger.h"
 #include "Settings.h"
 #include "esp_netif_sntp.h"
 
 namespace NTP {
-bool ntpSynced = false;
+static std::atomic<uint32_t> syncCount{0};
+uint32_t generation() { return syncCount.load(); }
 static std::string host;
 
 void ConnectToWifi() {
@@ -22,32 +24,20 @@ void Setup(void) {
         config.servers[0] = host.c_str();
         config.servers[1] = nullptr;
     }
+    config.sync_cb = [](timeval *) { ++syncCount; };
     config.start = true;
     config.wait_for_sync = false;
     esp_netif_sntp_init(&config);
 }
 
-/**
- * @brief Detects when system time is synchronized with NTP and records the event.
- *
- * The system time is treated as unsynchronized while the epoch time is less than
- * 57600 seconds (8 * 3600 * 2). Once that threshold is exceeded the time is
- * considered synchronized, logged once, and `ntpSynced` is set.
- */
-void Loop(void) {
-    if (ntpSynced)
-        return;
-
+void Loop() {
+    static uint32_t loggedGeneration = 0;
+    const auto synced = generation();
+    if (loggedGeneration == synced) return;
+    loggedGeneration = synced;
     time_t now = time(nullptr);
-    if (now < 8 * 3600 * 2) {
-        // Time not yet synced
-        return;
-    }
-
-    // Time synced - log it and set flag
     struct tm timeinfo;
     gmtime_r(&now, &timeinfo);
-    Log.printf("NTP synced, current time: %s\n", asctime(&timeinfo));
-    ntpSynced = true;
+    Log.printf("NTP synchronized, current time: %s", asctime(&timeinfo));
 }
 }  // namespace NTP

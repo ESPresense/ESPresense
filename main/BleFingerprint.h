@@ -147,7 +147,22 @@ class BleFingerprint {
 
     bool added = false, close = false, reported = false, ignore = false, allowQuery = false, isQuerying = false, hidden = false, connectable = false, countable = false, counting = false, isNode = false, hasBcnUuid = false;
     uint16_t bcnCrc = 0;  // CRC-16 of the locked iBeacon UUID; sits in the padding after the flags
-    uint64_t nextReportMs = 0;
+    struct Sample {
+        float rssi, rssiVar, dist, distVar;
+        BleSensorReading sensorReading;
+        rssi1m_t reference;
+        int8_t rssiOffset;
+        bool close;
+    };
+    Sample sample() const;
+    bool fillSample(JsonObject *doc, const Sample &value);
+    void advanceSchedule(int64_t now, uint32_t clockGeneration);
+    Sample pendingSample{};
+    int64_t cursorMs = 0, capturedMs = -1, pendingMs = -1;
+    uint32_t generation = 0;
+    int period = -1, divisions = 0;
+    uint8_t slot = 0;
+    bool pendingRegular = false;
     ble_addr_t address;
     std::string id, name;
     short int idType = NO_ID_TYPE;
@@ -163,7 +178,6 @@ class BleFingerprint {
     std::unique_ptr<QueryReport> queryReport = nullptr;
 
     static bool shouldHide(const std::string &s);
-    uint8_t calculateTimeSlot(); // Calculate time slot (0-3) based on device ID
     void fingerprint(const Ble::Advert *advertisedDevice);
     void fingerprintServiceAdvertisements(const Ble::Advert *advertisedDevice, size_t serviceAdvCount, bool haveTxPower, int8_t txPower);
     void fingerprintServiceData(const Ble::Advert *advertisedDevice, size_t serviceDataCount, bool haveTxPower, int8_t txPower);
