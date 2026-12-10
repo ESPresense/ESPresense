@@ -54,6 +54,7 @@ Pure logic, no MCU.
 |---|---|
 | `test_native_rssi_distance` | `rssiToDistance()` — the log-distance path that replaced `pow(10, x)` for the FPU-less C3 |
 | `test_native_rssi_ref` | 1 m reference handling as `rssi1m_t`, and keeping `NO_RSSI` outside the sum range |
+| `test_native_rssi_filter` | Stationary distance jitter, movement response, stale observations, window changes, and fingerprint copies |
 | `test_native_rssi_bias` | The filter maths behind keeping raw RSSI in the window: a constant shift moves the fenced mean and leaves the variances unchanged |
 | `test_native_median_iqr` | `getMedianIQR()` on its shared static buffer (#2309 heap churn) |
 | `test_native_close` | Close/left hysteresis (`nextClose`) on normalized RSSI |
@@ -70,6 +71,19 @@ Pure logic, no MCU.
 | `test_native_govee_h5105` | Govee H5105 temperature, humidity and battery from captured packets (#2695) |
 | `test_native_cse7766` | CSE7766 frame decoding (Athom plugs) |
 | `test_native_ahtx0` | AHT20 calibration status after a NACK (#2680) — the driver compiled against host stubs |
+
+### RSSI and distance replay
+
+`test/benchmark_rssi.py` compares the default firmware filter with the v5.0.1 Tukey-fenced mean at the recorded advertisement times. It uses the [position-annotated indoor BLE dataset by Daniş et al.](https://github.com/philotuxo/Position-Annotated-BLE-RSSI-Dataset/tree/77474b69dc7d73fc5b07b74d7b4b65f3235a663e). To reproduce the benchmark, install NumPy and a host C++ compiler, then run the following from the firmware repo with the v5.0.1 tag available.
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/philotuxo/Position-Annotated-BLE-RSSI-Dataset ../ble-traces
+git -C ../ble-traces sparse-checkout set --no-cone /hst/set_1/tetam_multi_rssi.hst /hst/set_2/ /trk/
+git -C ../ble-traces checkout --detach 77474b69dc7d73fc5b07b74d7b4b65f3235a663e
+python3 test/benchmark_rssi.py ../ble-traces
+```
+
+Both filters start fresh for each receiver and trace. Set 1 supplies a common log-distance calibration per receiver. Set 2 supplies the stationary packet streams and known distances. The replay drops the first minute of each stationary trace before measuring RSSI and distance standard deviations. It scores the complete moving tracks against their timestamped 3-D positions, including startup and reversals. Each receiver trace has equal weight in the range error metric. Companion reports can establish field jitter and map error, but their `rawRssi` field is already smoothed by the installed firmware.
 
 ### HIL
 
