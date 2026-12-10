@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 
 #include "driver/gpio.h"
@@ -23,6 +24,15 @@ inline void yield() { vTaskDelay(1); }
 inline uint32_t freeHeap() { return esp_get_free_heap_size(); }
 inline uint32_t maxAllocHeap() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 uint64_t getNowMs();
+
+// A malloc-backed owner for allocations that are allowed to fail. `new (std::nothrow)` is not
+// one: with C++ exceptions off the toolchain's nothrow new calls the throwing new, and a failed
+// allocation there ends in abort() instead of a null. malloc really returns null.
+struct FreeDeleter {
+    void operator()(void* p) const { free(p); }
+};
+template <typename T> using MallocPtr = std::unique_ptr<T, FreeDeleter>;
+template <typename T = char> inline MallocPtr<T> mallocArray(size_t n) { return MallocPtr<T>(static_cast<T*>(malloc(n * sizeof(T)))); }
 
 // The factory MAC's bytes 3..5 as a little-endian int, as Arduino's ESP.getEfuseMac() >> 24
 // gave on chips without 802.15.4. Topics and HA unique_ids are built from it, so it has to
