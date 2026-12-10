@@ -13,7 +13,6 @@
 #include "BleSensorReading.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "TryNew.h"
 #include "util.h"
 
 #include "QueryReport.h"
@@ -202,7 +201,7 @@ class BleFingerprint {
     unsigned long firstSeenMillis, lastSeenMillis = 0, lastQryMillis = 0;
     unsigned long seenCount = 1, lastSeenCount = 0;
     BleSensorReading sensorReading;
-    FreeUnique<AdaptivePercentileRSSI> adaptivePercentileRSSI;
+    MallocObject<AdaptivePercentileRSSI> adaptivePercentileRSSI;
     std::unique_ptr<QueryReport> queryReport = nullptr;
 
     std::string_view idView() const { return {text, idLen}; }
