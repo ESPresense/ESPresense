@@ -214,7 +214,7 @@ bool pub(const char* topic, uint8_t qos, bool retain, JsonVariantConst jsonDoc) 
     // Heap, not a VLA on the caller's task stack; refuse on a size mismatch rather than
     // publish a truncated document.
     size_t const jsonSize = measureJson(jsonDoc);
-    std::unique_ptr<char[]> buffer(new (std::nothrow) char[jsonSize + 1]);
+    auto buffer = mallocArray<char>(jsonSize + 1);
     if (!buffer) return false;
     size_t const buffSize = serializeJson(jsonDoc, buffer.get(), jsonSize + 1);
     if (buffSize == 0 || buffSize != jsonSize) return false;
