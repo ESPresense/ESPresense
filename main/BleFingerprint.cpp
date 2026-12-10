@@ -468,11 +468,11 @@ bool BleFingerprint::seen(const Ble::Advert *advertisedDevice) {
     adaptivePercentileRSSI->setTimeWindow((uint32_t)BleFingerprintCollection::rssiWindowMs);
     // The window holds raw RSSI and the current receiver offset is added on the way out, so
     // changing rx_offset_rssi moves the whole window at once instead of mixing two calibrations
-    // until it refills. A constant shift doesn't change the fenced mean or the variance.
+    // until it refills. The raw window still supplies the link variances.
     int8_t offset = BleFingerprintCollection::rxOffsetRssi;
     rssiOffset = offset;
     adaptivePercentileRSSI->addMeasurement(raw);
-    rssi = adaptivePercentileRSSI->getMedianIQR() + offset;
+    rssi = adaptivePercentileRSSI->getFilteredRSSI() + offset;
     rssiVar = adaptivePercentileRSSI->getRSSIVariance();
     dist = rssiToDistance(get1mRssi(), rssi, BleFingerprintCollection::absorption);
     // Raw samples against the reference shifted by the offset: the same distances as

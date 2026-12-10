@@ -22,6 +22,7 @@ public:
     AdaptivePercentileRSSI& operator=(const AdaptivePercentileRSSI& other);
 
     void addMeasurement(float rssi);
+    float getFilteredRSSI() const { return estimate.rssi; }
     float getDistanceVariance(float refRSSI, float pathLossExponent);
     float getRSSIVariance();
     float getMedianIQR(float k = 1.5f);
@@ -42,11 +43,25 @@ private:
     Reading* readings;      // Dynamic array for readings
     uint32_t timeWindowMs;  // Time window in milliseconds
     uint16_t maxReadings;   // Current maximum readings
-    uint16_t head;          // Index for newest reading
+    uint16_t head;          // Next insertion slot
     uint16_t tail;          // Index for oldest reading
     uint16_t count;         // Current number of readings
-    uint32_t totalReadings; // Total readings received since initialization
     uint32_t lastRateCheck; // Timestamp of last rate check
+
+    struct {
+        float rssi = 0;
+        float motion = 1;     // weight of the short window, from 0 to 1
+        float spread = 0;     // smoothed interquartile range in dB
+        float baseline = 0;   // slow estimate of the stationary signal
+        uint32_t ageMs = 0;   // elapsed warmup, capped at the stationary time constant
+    } estimate;
+    struct WindowStats {
+        float centre;
+        float iqr;
+    };
+
+    void updateEstimate(uint32_t now, uint32_t elapsed);
+    WindowStats windowStats(uint16_t newestCount, float k) const;
 
     void removeExpiredReadings(uint32_t currentTime);
     void adjustBufferSize(uint32_t currentTime);
