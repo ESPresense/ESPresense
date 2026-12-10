@@ -120,6 +120,8 @@ class BleFingerprint {
 
     const bool getVisible() const { return !ignore && !hidden; }
 
+    bool isHidden() const { return hidden; }  // current ID filtered by include/exclude
+
     const bool getAdded() const { return added; };
 
     const bool getIgnore() const { return ignore; };
