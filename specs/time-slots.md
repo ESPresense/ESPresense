@@ -4,7 +4,7 @@ Receivers that hear the same BLE device should have a regular opportunity to rep
 
 ## Regular reports
 
-For a positive reporting period `P` (`skip_ms`, in integer milliseconds), the regular boundaries are `k × P + phase` milliseconds since the Unix epoch. Use the exact UTF-8 bytes of the resolved device ID as published, including case and any prefix. Starting at 5381, update the unsigned 32-bit hash for each byte with `h = 33 × h + byte`, wrapping at 32 bits. The slot number is `h % 64` and the phase is `slot × floor(P / 64)`. An empty ID has slot zero. Keep this mapping stable across firmware versions. For example, with a 5000 ms period, `watch:alice` has slot 20 and phase 1560 ms.
+For a positive reporting period `P` (`skip_ms`, in integer milliseconds), the regular boundaries are `k × P + phase` milliseconds since the Unix epoch. Use the exact UTF-8 bytes of the resolved device ID as published, including case and any prefix. Interpret each byte as an unsigned value from 0 to 255, including on hosts where plain `char` is signed. Starting at 5381, update the unsigned 32-bit hash for each byte with `h = 33 × h + byte`, wrapping at 32 bits. The slot number is `h % 64` and the phase is `slot × floor(P / 64)`. An empty ID has slot zero. Keep this mapping stable across firmware versions. For example, with a 5000 ms period, `watch:alice` has slot 20 and phase 1560 ms.
 
 * At a regular boundary, report once if the receiver has a fresh observation since its previous report for the device. A receiver that heard nothing new can stay silent. An immediate discovery report is unscheduled.
 * Processing a boundary consumes it, including at the exact millisecond it falls due. The next regular boundary is strictly in the future. Boot time, discovery order, and the actual time of a publish cannot shift the device's phase.
@@ -21,7 +21,9 @@ A change in range is local to one receiver. A person can walk toward one node wh
 
 ## Late reports and measurement age
 
-Slot eligibility is decided on the receiver. For a regular boundary, the newest advert behind the pending estimate must have reached the BLE callback in the preceding regular period. For an early boundary, it must have reached the callback in the preceding subdivision. These intervals include their start and exclude their end. An advert at the exact boundary can supply the following interval. A late pass considers the most recent elapsed regular boundary if it missed a regular one, otherwise the most recent elapsed intermediate boundary. It sends at most one eligible observation and skips any missed opportunities. An observation received after that boundary stays pending.
+A boundary is eligible if at least one fresh advert reached the BLE callback in the interval ending there. Use the preceding regular period for a regular report and the preceding subdivision for an early report. Include the start and exclude the end. For the payload and the early threshold check, use the filtered estimate as of the last eligible advert before the boundary. A newer advert cannot overwrite that snapshot or disqualify the report while the loop is late. Publishing it consumes only observations through that snapshot; later adverts remain available for the next opportunity.
+
+A late pass considers the most recent elapsed regular boundary if it missed a regular one, otherwise the most recent elapsed intermediate boundary. It sends at most one eligible snapshot and skips missed opportunities.
 
 The MQTT device topic and payload can be used as they are. Companion batches old and new firmware reports alike using its own monotonic receive time. It assumes no bound on the difference between node clocks. A delayed publish, an early-then-regular pair, or unsynchronized reporting can land in different batches. Companion defines how many receivers it needs for each solve. [Companion live-tracking batches](https://github.com/ESPresense/ESPresense-companion/pull/1934)
 
@@ -37,6 +39,8 @@ For `watch:alice`, use a 5000 ms period and two subdivisions. Regular boundaries
 | A sends exactly at 1.560 s and hears the next advert at 1.580 s with early reporting disabled. | Its next regular report is due at 6.560 s. |
 | A crosses the early threshold repeatedly, B crosses once, and C stays below it. All hear a new advert before 4.060 s and again before 6.560 s. | A and B can each send once at 4.060 s. C stays silent there. All three can send at 6.560 s. |
 | A misses 6.560 and 11.560 s, then resumes at 12.000 s. Its pending observation was captured at 11.500 s. | Send once for the 11.560 s regular boundary. A capture at 11.560 s instead stays pending for a later opportunity. |
+| A receives adverts every 100 ms from 6.510 through 6.810 s. The loop handles the 6.560 s boundary at 6.850 s. | Report the estimate from 6.510 s once. The three later adverts remain available to the next opportunity. |
+| The fingerprint table fills, a device is evicted, and the node later resolves the same ID again. | The same ID and settings produce the same phase after rediscovery. Slot assignment gives no device priority for retention. [Fingerprint eviction policy](https://github.com/ESPresense/ESPresense/blob/b3e164b8/main/BleFingerprintCollection.cpp#L57-L86) |
 | A and B use the same period but B changes to three subdivisions. | Both keep 6.560 s as a regular boundary. After 1.560 s, B's early opportunities are 3.226 and 4.893 s. A keeps 4.060 s. |
 | The clock steps backward past a boundary that already produced a report. | New adverts cannot generate another report for that consumed boundary. |
 
