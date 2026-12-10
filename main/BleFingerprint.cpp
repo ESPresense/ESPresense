@@ -585,7 +585,7 @@ void BleFingerprint::advanceSchedule(int64_t now, uint32_t clockGeneration) {
     state.pendingSample = sample();
     state.pending = state.pendingIsLatest = true;
     state.pendingRegular = due.regular;
-#ifdef VERBOSE
+#ifdef ESPRESENSE_SLOT_TRACE
     Log.printf("Slot | %s kind=%s due=%lld capture=%lld sync=%lu motion=%.2f\n",
                id.c_str(), due.regular ? "regular" : "early", (long long)due.end,
                (long long)state.capturedMs, (unsigned long)state.generation,

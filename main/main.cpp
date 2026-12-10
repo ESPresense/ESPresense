@@ -474,7 +474,7 @@ bool reportDevice(BleFingerprint *f) {
         return false;
 
     std::string const devicesTopic = Sprintf(CHANNEL "/devices/%s/%s", obj["id"].as<const char *>(), id.c_str());
-#ifdef VERBOSE
+#ifdef ESPRESENSE_SLOT_TRACE
     Log.printf("Publish | %s at=%llu\n", devicesTopic.c_str(), (unsigned long long)getNowMs());
 #endif
     if (pub(devicesTopic.c_str(), 0, false, doc))

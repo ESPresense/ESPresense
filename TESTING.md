@@ -52,6 +52,7 @@ Pure logic, no MCU.
 
 | Suite | Covers |
 |---|---|
+| `test_native_report_slots` | Device phase, exact and missed boundaries, and selection of fresh pre-boundary snapshots for regular and early reports |
 | `test_native_rssi_distance` | `rssiToDistance()` — the log-distance path that replaced `pow(10, x)` for the FPU-less C3 |
 | `test_native_rssi_ref` | 1 m reference handling as `rssi1m_t`, and keeping `NO_RSSI` outside the sum range |
 | `test_native_rssi_filter` | Stationary distance jitter, movement response, stale observations, window changes, and fingerprint copies |
