@@ -2,36 +2,29 @@
 // stale-discovery prune checks (TopicHashSet.h).
 #include <unity.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <new>
 #include <string>
 
 #include "../../main/MqttInbound.h"
 #include "../../main/TopicHashSet.h"
 
-// Counts allocations, and can make the next nothrow one fail.
+// Every heap allocation in the process (operator new included) goes through this malloc, so a
+// test can count them, and fail the real allocator the way the device's heap would. Failing
+// new (std::nothrow) instead would prove nothing: on the device it aborts rather than return
+// null.
+extern "C" void* __libc_malloc(size_t);
 static size_t allocations = 0;
 static bool failNext = false;
-void* operator new(size_t n) {
-    ++allocations;
-    if (void* p = std::malloc(n ? n : 1)) return p;
-    std::abort();
-}
-void* operator new[](size_t n) { return operator new(n); }
-void* operator new(size_t n, const std::nothrow_t&) noexcept {
+extern "C" void* malloc(size_t n) noexcept {
     ++allocations;
     if (failNext) {
         failNext = false;
         return nullptr;
     }
-    return std::malloc(n ? n : 1);
+    return __libc_malloc(n);
 }
-void* operator new[](size_t n, const std::nothrow_t& t) noexcept { return operator new(n, t); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, size_t) noexcept { std::free(p); }
-void operator delete[](void* p, size_t) noexcept { std::free(p); }
 
 namespace {
 

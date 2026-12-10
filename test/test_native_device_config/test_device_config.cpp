@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <new>
 #include <string>
 #include <vector>
 
@@ -16,22 +15,13 @@
 #include "../../main/defaults.h"
 
 // Counts heap allocations, to prove the paths that run on every reconnect don't allocate.
+// Every allocation in the process (operator new included) goes through this malloc.
+extern "C" void* __libc_malloc(size_t);
 static size_t allocations = 0;
-void* operator new(size_t n) {
+extern "C" void* malloc(size_t n) noexcept {
     ++allocations;
-    if (void* p = std::malloc(n ? n : 1)) return p;
-    std::abort();
+    return __libc_malloc(n);
 }
-void* operator new[](size_t n) { return operator new(n); }
-void* operator new(size_t n, const std::nothrow_t&) noexcept {
-    ++allocations;
-    return std::malloc(n ? n : 1);
-}
-void* operator new[](size_t n, const std::nothrow_t& t) noexcept { return operator new(n, t); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, size_t) noexcept { std::free(p); }
-void operator delete[](void* p, size_t) noexcept { std::free(p); }
 
 namespace {
 

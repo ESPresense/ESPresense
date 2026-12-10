@@ -7,15 +7,18 @@
 // and with C++ exceptions off a failed reserve is an abort.
 //
 // Here a message over maxPayload, or with a topic over maxTopic, is dropped before anything is
-// allocated, and the only allocation (for a message that arrives in more than one chunk) is
-// nothrow: if it fails, the message is dropped. A message that arrives whole (every device
+// allocated, and the only allocation (for a message that arrives in more than one chunk) is a
+// malloc: if it fails, the message is dropped. Not new (std::nothrow): with exceptions off,
+// the toolchain's nothrow new calls the throwing new, whose failure aborts, so it never
+// returns null on the device. A message that arrives whole (every device
 // config and nearly every command) is passed straight through from esp-mqtt's own buffer
 // with no copy at all.
 //
 // Neither topic nor payload is NUL-terminated: use the lengths.
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
-#include <new>
+#include <memory>
 
 class MqttInbound {
    public:
@@ -46,9 +49,9 @@ class MqttInbound {
                 payloadLen_ = total;
                 return Result::Ready;
             }
-            buf_ = new (std::nothrow) char[topicLen + total];
+            buf_.reset(static_cast<char*>(std::malloc(topicLen + total)));
             if (!buf_) return drop("out of memory");
-            std::memcpy(buf_, topic, topicLen);
+            std::memcpy(buf_.get(), topic, topicLen);
             topicLen_ = topicLen;
             got_ = 0;
         } else if (dropping_ || !buf_) {
@@ -58,11 +61,11 @@ class MqttInbound {
             release();
             return drop("chunk out of order");
         }
-        std::memcpy(buf_ + topicLen_ + got_, data, dataLen);
+        std::memcpy(buf_.get() + topicLen_ + got_, data, dataLen);
         got_ += dataLen;
         if (got_ < total_) return Result::Pending;
-        topic_ = buf_;
-        payload_ = buf_ + topicLen_;
+        topic_ = buf_.get();
+        payload_ = buf_.get() + topicLen_;
         payloadLen_ = total_;
         return Result::Ready;
     }
@@ -77,8 +80,7 @@ class MqttInbound {
     size_t held() const { return buf_ ? topicLen_ + total_ : 0; }
 
     void release() {
-        delete[] buf_;
-        buf_ = nullptr;
+        buf_.reset();
         topic_ = payload_ = nullptr;
         topicLen_ = payloadLen_ = got_ = 0;
     }
@@ -90,8 +92,11 @@ class MqttInbound {
         return Result::Dropped;
     }
 
+    struct Free {
+        void operator()(char* p) const { std::free(p); }
+    };
     size_t const maxPayload_, maxTopic_;
-    char* buf_ = nullptr;
+    std::unique_ptr<char, Free> buf_;
     const char* topic_ = nullptr;
     const char* payload_ = nullptr;
     size_t topicLen_ = 0, payloadLen_ = 0, got_ = 0, total_ = 0;
