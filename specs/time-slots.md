@@ -1,35 +1,30 @@
-# Time slots for live tracking
+# Device reporting time slots
 
-When a person walks from the hall into the kitchen, Companion should estimate their position once for each observation window that has enough evidence. A hall report arriving first should never move the dot using a kitchen reading from a previous window. The window length bounds how far apart in time the contributing observations can be.
+Nodes that hear the same BLE device should have regular opportunities to report it at the same time. Different devices should be spread across the reporting period so a node can send their observations without one large MQTT burst.
 
-## A shared observation window
+## Regular reports
 
-* All receivers tracking the same device use the same period and phase. The phase is a deterministic function of the resolved device ID and the common schedule. This spreads different devices across the period while keeping observations of one device together. Boot time, discovery order, receiver identity and previous send time have no effect.
-* Windows repeat on a shared UTC grid. For a period `P` and device phase `φ`, window `k` contains capture times from `φ + kP` inclusive to `φ + (k+1)P` exclusive, in milliseconds since the Unix epoch. Capture time is when the receiver gets the BLE advert. An advert captured exactly at the end belongs to the following window. A window can be identified by its UTC end and period. Firmware and Companion must share test vectors for device ID encoding, phase and boundaries before rollout.
-* The cadence is fixed for the device during live tracking. An individual receiver's RSSI, estimated distance or apparent movement must never open an extra slot, delay a slot or trigger an extra position update. Someone can walk around one receiver at constant range while moving directly toward another.
+* Use a repeating UTC schedule. Every node with the same reporting period and resolved device ID derives the same phase. Boot time, receiver identity, discovery order and the actual time of the previous publish do not affect that phase.
+* At each regular slot, a node with a new observation can report the device once. A node that heard nothing new can stay silent. A sighting may be reported immediately on discovery. Subsequent regular reports follow the device's phase.
+* Processing a slot consumes it, including when the clock is exactly on the boundary. A late pass through the reporting loop may send once. It must advance to a future slot without replaying missed opportunities. After a clock correction, ID change or period change, recalculate eligibility on the applicable grid.
+* A zero reporting period disables slot throttling. For positive periods, slot alignment requires a synchronized clock. A node awaiting clock sync may continue best-effort reporting and must join the shared grid once its clock is valid.
 
-## What each receiver reports
+## Early reports
 
-* Scan passively. For each completed window, publish one tracking observation if the receiver heard the device. Use only adverts captured in that window for the range estimate used by the live solver. Record the last contributing capture time. Different receivers may hear different adverts, and a receiver that heard none contributes nothing.
-* The tracking report must identify the device, receiver, window end and period, and carry the last contributing capture time and the range or RSSI estimate. A retry retains the original window and observation. A delayed report never acquires a newer timestamp because it was sent later.
-* A receiver needs a trustworthy shared clock to assign samples to windows. At startup, after losing clock validity, or across a clock step that makes an assignment ambiguous, discard the ambiguous partial window and resume at the next complete synchronized window. Reconnecting or changing identity or schedule must never relabel buffered samples. A backward clock correction must never reopen a closed window. A receiver may continue to provide ordinary presence information in the meantime.
+A node may send a fresh observation before the next regular slot when its local estimated range changes enough to meet the configured threshold. This is a hint from one receiver. A person can walk toward one node while remaining at nearly constant range from another.
 
-## When Companion solves
-
-* Collect by device and window, with at most one contribution per receiver. Accept only the device's active schedule and captures inside the stated window. Allow a bounded delivery grace period measured from the **end of the window**. A message must reach Companion before that deadline to qualify, even if Companion processes its queue later. The first arrival does not start a solve or extend the deadline. At the deadline, freeze the eligible observations and give the same set to every location algorithm for that update.
-* Produce at most one live position update per device per window. Use the available receivers if they provide enough evidence for the configured locator. Date the fix by its window end. If evidence is insufficient, keep the last fix with its original timestamp. Silence, duplicates, arrivals at or after the deadline and older windows must never manufacture a fresh fix or revise a closed live update.
-* Keep the presence timeout independent of the solve window. A device can still be present when its most recent window has too little information for a position. Enable windowed tracking per device. Once enabled, only windowed solves may move its live position. Reports lacking valid window metadata can still update presence. Devices on legacy tracking retain that mode until switched.
+* An early report uses an intermediate opportunity on the same device's grid. The configured limit bounds how often the node can report early. Even when RSSI fluctuates on every advert, each intermediate opportunity permits at most one report per node and device.
+* An early report leaves the next regular boundary in place. If the node hears another advert before that boundary, the regular report is still due. Disabling early reporting leaves the regular schedule intact.
+* A scheduling boundary describes when a report is due. A receiver may hear its last advert earlier, its RSSI filter may include older adverts, and MQTT delivery may be later. Consumers that group observations need the scheduled UTC boundary, regular or early designation, and the actual capture times supporting the estimate (first and last for a filtered value). A retry retains the original times.
 
 ## Acceptance examples
 
-Use a one-second period and a 250 ms delivery grace in these examples. They are test values. Select deployment defaults from walk latency, receiver coverage and MQTT volume.
+Consider a device whose regular slot falls at 1.200 s and repeats every five seconds. In this example, 3.700 s is an enabled intermediate opportunity.
 
-| Case | Expected result |
+| Event | Expected firmware behavior |
 | --- | --- |
-| Two receivers hear the device at 12.120 s and 12.980 s in the window ending at 13.000 s. Their messages arrive at 13.010 s and 13.190 s. | At 13.250 s Companion closes the window. Both observations enter the same solve. Swapping arrival order gives the same inputs. |
-| A third receiver's last advert was at 11.990 s. It sends at 13.020 s. Another receiver first hears the device at exactly 13.000 s. | Neither contributes to the window ending at 13.000 s. The first advert belongs to an earlier window and the second starts the next one. |
-| A stationary device's estimated range jumps by four metres at one receiver. Later the person walks directly toward another receiver. | Both receivers keep the same phase and cadence throughout. Each contributes at most once per window, regardless of how many adverts it hears. |
-| One receiver goes offline. A duplicate arrives before the deadline and a missing report arrives after it. | Close on time using the distinct, eligible receivers. The late report creates no second live solve. Insufficient observations leave the last fix aging. |
-| Two receivers boot several seconds apart, discover the device under different preliminary IDs, then resolve the same ID. | Once synchronized, their complete windows for the resolved ID have identical boundaries. No sample crosses an identity or clock reset. |
-
-Replay both a walk through a doorway and a stationary dwell. For each window, record receiver count, the spread of the receivers' last capture times, close time, and number of live updates. The walk should show which windows had enough observations to follow the crossing and the delay to the first new-room fix. The dwell should show whether RSSI noise moved the estimated position while the reporting cadence stayed fixed. Measure reports per second across devices when choosing the tracking period.
+| Two nodes boot at different times and resolve the same ID through different preliminary fingerprints. | With matching settings and synchronized clocks, both have regular slots at 1.200, 6.200 and 11.200 s. |
+| A emits a regular report exactly at 1.200 s and hears the next advert at 1.220 s. Early reporting is disabled. | The next regular report is due at 6.200 s. |
+| Only A crosses the early threshold. It reports at 3.700 s. Both A and B hear the device again before 6.200 s. | B can stay silent at 3.700 s. Both nodes remain eligible for the 6.200 s regular slot. |
+| A stationary device's estimated range fluctuates several times around one early opportunity. | A node emits at most one report for that opportunity. |
+| A node misses two regular boundaries and resumes mid-period. | It may publish its pending observation once, then returns to the device's phase. |
