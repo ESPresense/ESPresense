@@ -35,4 +35,4 @@ For `watch:alice`, use a 5000 ms period and two subdivisions. Regular boundaries
 | A crosses the early threshold repeatedly, B crosses once, and C stays below it. All hear a new advert before 4.060 s and again before 6.560 s. | A and B can each send once at 4.060 s. C stays silent there. All three can send at 6.560 s. |
 | A misses 6.560 and 11.560 s, then resumes at 12.000 s. Its pending observation was captured at 11.500 s. | Send one late regular report labeled 11.560 s with its original capture time. A capture at 11.560 s instead would belong to the next interval. |
 
-Companion defines how it handles legacy reports, closes a slot and publishes a position in its [time-slot specification](https://github.com/ESPresense/ESPresense-companion/blob/6dcae018/specs/time-slots.md).
+Companion groups reports by its own MQTT receive time. Its [live-tracking batch specification](https://github.com/ESPresense/ESPresense-companion/pull/1934) defines the collection window and receiver minimum and works with existing device payloads.
