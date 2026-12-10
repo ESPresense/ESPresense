@@ -18,6 +18,11 @@
   open the PR from a `soak/<name>` branch, or put `[soak]` in the PR title (on pull_request events
   CI_COMMIT_MESSAGE is the PR title, not the head commit) and push any commit. Pushing a `soak/*`
   branch with no PR runs nothing.
+* Fingerprint memory is a fixed budget: bytes per fingerprint times `DEFAULT_MAX_FINGERPRINTS`
+  (per chip, in `main/defaults.h`). You cannot use more memory per fingerprint unless you also
+  lower the maximum number of fingerprints to pay for it. Memory used outside the per-fingerprint
+  data (a new task, buffer, cache or feature) comes out of the same heap, so it also means
+  reducing the maximum by a few fingerprints.
 
 ## HIL pipeline (CrowCI)
 
