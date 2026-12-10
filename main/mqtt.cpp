@@ -1,10 +1,11 @@
 #include "mqtt.h"
 
 #include <memory>
-#include <set>
+#include <string_view>
 
 #include "BleFingerprintCollection.h"
 #include "GUI.h"
+#include "MqttInbound.h"
 #include "MqttUrl.h"
 #include "Network.h"
 #include "defaults.h"
@@ -14,21 +15,24 @@
 #include "globals.h"
 #include "mqtt_client.h"
 #include "string_utils.h"
+#include "TopicHashSet.h"
+#include "util.h"
 
-// Defined in main.cpp: full-message dispatch and the online and discovery flags.
-void onMqttMessage(const char* topic, const char* payload);
+// Defined in main.cpp: full-message dispatch and the online and discovery flags. Neither
+// topic nor payload is NUL-terminated.
+void onMqttMessage(std::string_view topic, std::string_view payload);
 extern bool online, sentDiscovery;
 extern int reconnectTries;
 extern std::string setTopic, configTopic;
 
 // Discovery topics announced since connecting; PruneStaleDiscovery deletes retained configs not in it.
-std::set<std::string> announcedTopics;
+TopicHashSet<MAX_DISCOVERY_TOPICS> announcedTopics;
 
 namespace Mqtt {
 namespace {
 esp_mqtt_client_handle_t client = nullptr;
 bool isConnected = false;
-std::string topicBuffer, payloadBuffer;
+MqttInbound inbound(MQTT_MAX_INBOUND_PAYLOAD, MQTT_MAX_INBOUND_TOPIC);
 
 std::string ownDiscoveryFilter;  // <prefix>/+/espresense_<chip>/+/config while subscribed
 esp_timer_handle_t pruneTimer = nullptr;
@@ -38,18 +42,26 @@ bool skippingMessage = false;  // later chunks of an own-discovery message
 
 // Our own discovery configs never reach onMqttMessage, which would read any .../config topic as
 // a BLE device config.
-bool isOwnDiscovery(const char* topic, int len) {
-    std::string t(topic, len);
-    auto chip = Sprintf("/espresense_%06x/", (unsigned)CHIPID);
-    return t.compare(0, homeAssistantDiscoveryPrefix.size() + 1, homeAssistantDiscoveryPrefix + "/") == 0 && t.find(chip) != std::string::npos && endsWith(t, "/config");
+// Runs for every inbound message, so it doesn't allocate.
+bool isOwnDiscovery(std::string_view t) {
+    char chip[24];
+    int const n = snprintf(chip, sizeof(chip), "/espresense_%06x/", (unsigned)CHIPID);
+    std::string_view const prefix = homeAssistantDiscoveryPrefix;
+    constexpr std::string_view config = "/config";
+    return t.size() > prefix.size() && t.substr(0, prefix.size()) == prefix && t[prefix.size()] == '/' &&
+           t.find(std::string_view(chip, n)) != std::string_view::npos && t.size() >= config.size() && t.substr(t.size() - config.size()) == config;
 }
 
 // A retained config we didn't just announce: clear it (empty retained payload). Empty
 // payloads are our own deletes coming back, or already gone.
-void pruneIfStale(const std::string& topic, int payloadLen) {
-    if (!pruneArmed || payloadLen == 0 || announcedTopics.count(topic)) return;
-    Log.printf("Removing stale discovery %s\n", topic.c_str());
-    esp_mqtt_client_enqueue(client, topic.c_str(), "", 0, 0, true, true);
+void pruneIfStale(std::string_view topic, int payloadLen) {
+    if (!pruneArmed || payloadLen == 0 || announcedTopics.contains(topic)) return;
+    char t[MQTT_MAX_INBOUND_TOPIC + 1];  // esp_mqtt_client_enqueue wants a C string
+    if (topic.size() >= sizeof(t)) return;
+    memcpy(t, topic.data(), topic.size());
+    t[topic.size()] = 0;
+    Log.printf("Removing stale discovery %s\n", t);
+    esp_mqtt_client_enqueue(client, t, "", 0, 0, true, true);
 }
 
 int pruneUnsubscribeId = -1;
@@ -81,6 +93,7 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
             // The broker may have come back without its retained messages (no persistence), and
             // Home Assistant then has no configs left to rediscover this node from.
             sentDiscovery = false;
+            inbound.release();  // a message cut off mid-chunk
             GUI::Connected(true, false);
             Log.println("Disconnected from MQTT");
             break;
@@ -98,25 +111,22 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
                 ownDiscoveryFilter.clear();
             }
             break;
-        case MQTT_EVENT_DATA:
+        case MQTT_EVENT_DATA: {
             if (ev->current_data_offset == 0) {
-                skippingMessage = isOwnDiscovery(ev->topic, ev->topic_len);
-                if (skippingMessage) pruneIfStale(std::string(ev->topic, ev->topic_len), ev->total_data_len);
+                skippingMessage = isOwnDiscovery(std::string_view(ev->topic, ev->topic_len));
+                if (skippingMessage) pruneIfStale(std::string_view(ev->topic, ev->topic_len), ev->total_data_len);
             }
             if (skippingMessage) break;
             // Large messages arrive in chunks; the topic only comes with the first one.
-            if (ev->current_data_offset == 0) {
-                topicBuffer.assign(ev->topic, ev->topic_len);
-                payloadBuffer.clear();
-                payloadBuffer.reserve(ev->total_data_len);
-            }
-            payloadBuffer.append(ev->data, ev->data_len);
-            if (ev->current_data_offset + ev->data_len >= ev->total_data_len) {
-                onMqttMessage(topicBuffer.c_str(), payloadBuffer.c_str());
-                payloadBuffer.clear();
-                payloadBuffer.shrink_to_fit();
-            }
+            auto r = inbound.feed(ev->topic, ev->current_data_offset == 0 ? ev->topic_len : 0, ev->data, ev->data_len, ev->current_data_offset, ev->total_data_len);
+            if (r == MqttInbound::Result::Dropped)
+                Log.printf("MQTT: dropped %d byte message on %.*s (%s)\n", ev->total_data_len,
+                           ev->current_data_offset == 0 ? (int)std::min(ev->topic_len, 96) : 0, ev->current_data_offset == 0 ? ev->topic : "", inbound.reason());
+            if (r != MqttInbound::Result::Ready) break;
+            onMqttMessage(std::string_view(inbound.topic(), inbound.topicLen()), std::string_view(inbound.payload(), inbound.payloadLen()));
+            inbound.release();
             break;
+        }
         case MQTT_EVENT_ERROR:
             // esp-tls only logs the mbedTLS code (stored negated); say what the usual cause is.
             if (ev->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT && ev->error_handle->esp_tls_stack_err == -MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
@@ -130,6 +140,11 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
 
 void PruneStaleDiscovery() {
     if (!client || !ownDiscoveryFilter.empty()) return;
+    if (!announcedTopics.complete()) {  // can't tell stale from announced
+        Log.printf("Over %u discovery topics: skipping the stale discovery cleanup\n", (unsigned)announcedTopics.capacity());
+        announcedTopics.clear();
+        return;
+    }
     ownDiscoveryFilter = Sprintf("%s/+/espresense_%06x/+/config", homeAssistantDiscoveryPrefix.c_str(), (unsigned)CHIPID);
     pruneArmed = true;
     if (!pruneTimer) {

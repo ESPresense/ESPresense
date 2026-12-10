@@ -137,6 +137,27 @@
 // Largest-contiguous-block floor for the low-heap watchdog (#2309): above the 2312 byte
 // allocation that failed in that report, far below a healthy node's ~100KB.
 #define MIN_MAX_ALLOC_HEAP 4096
+
+// Inbound MQTT. The largest message anything here reads is a space-separated settings list
+// (known_irks, known_macs, include, ...) sent to <room>/<setting>/set; device configs are
+// under 200 bytes. Bigger messages are dropped with a log line, never allocated.
+#define MQTT_MAX_INBOUND_PAYLOAD 4096
+#define MQTT_MAX_INBOUND_TOPIC 256
+
+// Retained device configs (espresense/settings/+/config), packed (DeviceConfigStore.h). Every
+// node holds every config in the deployment, whatever its fingerprint cap. A 49-config house
+// (HIL pipeline 2156) packs into 1,971 bytes; a config past the end is refused with a log line.
+#if defined(ESP32S3) || defined(ESP32C6)
+#define DEVICE_CONFIG_BYTES 8192
+#else
+#define DEVICE_CONFIG_BYTES 4096
+#endif
+// Identity resolving keys from irk: configs and known_irks. Each one costs an AES-128 per
+// random-address advert, so the table is small.
+#define MAX_IRKS 32
+// Home Assistant discovery topics tracked for the stale-config prune; past this the prune is
+// skipped for that connection.
+#define MAX_DISCOVERY_TOPICS 96
 #define BLE_GATTC_UNRESPONSIVE_TIMEOUT_MS 2000
 #if CONFIG_FREERTOS_UNICORE
 #define LOOP_TASK_CORE 0

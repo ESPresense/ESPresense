@@ -3,9 +3,12 @@
 
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "BleFingerprint.h"
+#include "IrkTable.h"
+#include "defaults.h"
 
 #define ONE_EURO_FCMIN 1e-1f
 #define ONE_EURO_BETA 1e-3f
@@ -41,7 +44,8 @@ struct FingerprintLease {
 void Setup();
 void ConnectToWifi(bool updating);
 bool Command(std::string &command, std::string &pay);
-bool Config(std::string &id, std::string &json);
+// A retained device config: id from the topic, json the payload (empty deletes it).
+bool Config(std::string_view id, std::string_view json);
 
 void Close(BleFingerprint *f, bool close);
 void Count(BleFingerprint *f, bool counting);
@@ -53,6 +57,8 @@ void Release(FingerprintLease &lease);
 size_t Size(bool cleanup = true);
 bool FindDeviceConfig(const std::string &id, DeviceConfig &config);
 bool FindDeviceConfigByAlias(const std::string &alias, DeviceConfig &config);
+// The index-th stored config, for listing them; false past the end.
+bool DeviceConfigAt(size_t index, DeviceConfig &config);
 
 extern TCallbackBool onSeen;
 extern TCallbackFingerprint onAdd;
@@ -66,6 +72,5 @@ extern std::string include, exclude, query, knownMacs, knownIrks, countIds;
 extern float skipDistance, maxDistance, absorption, countEnter, countExit;
 extern int8_t rxRefRssi, rxOffsetRssi, txRefRssi, maxDivisor;
 extern int forgetMs, skipMs, rssiWindowMs, countMs, requeryMs, maxFingerprints;
-extern std::vector<DeviceConfig> deviceConfigs;
-extern std::vector<uint8_t *> irks;
+extern IrkTable<MAX_IRKS> irks;
 }  // namespace BleFingerprintCollection

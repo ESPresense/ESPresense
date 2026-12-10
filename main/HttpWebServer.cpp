@@ -240,7 +240,9 @@ esp_err_t serveJson(httpd_req_t* req) {
     if (configs) {
         raw(",\"configs\":[");
         bool first = true;
-        for (auto& c : BleFingerprintCollection::deviceConfigs) {
+        // One config at a time under the store's lock, never across a network write.
+        DeviceConfig c;
+        for (size_t i = 0; BleFingerprintCollection::DeviceConfigAt(i, c); ++i) {
             JsonObject node = item.to<JsonObject>();
             node["id"] = c.id;
             node["alias"] = c.alias;
