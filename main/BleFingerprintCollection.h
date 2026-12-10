@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "BleFingerprint.h"
@@ -24,6 +25,16 @@ struct DeviceConfig {
 };
 
 namespace BleFingerprintCollection {
+
+// What BleFingerprint::setId() needs from a DeviceConfig, copied into fixed buffers so the
+// lookup allocates nothing on the BLE host task. Config() refuses an alias longer than an id
+// can be, so the alias always fits; the name is cut to the buffer.
+struct DeviceConfigHit {
+    rssi1m_t calRssi = NO_RSSI;
+    uint8_t aliasLen = 0, nameLen = 0;
+    char alias[FINGERPRINT_ID_MAX];
+    char name[FINGERPRINT_TEXT_SIZE];
+};
 
 typedef std::function<void(bool)> TCallbackBool;
 typedef std::function<void(BleFingerprint *)> TCallbackFingerprint;
@@ -53,6 +64,10 @@ void Release(FingerprintLease &lease);
 size_t Size(bool cleanup = true);
 bool FindDeviceConfig(const std::string &id, DeviceConfig &config);
 bool FindDeviceConfigByAlias(const std::string &alias, DeviceConfig &config);
+// Allocation-free lookups for setId(): the config whose id is `id`, and whether the config with
+// that id (or else that alias) allows connecting. Both return false if there is none.
+bool LookupDeviceConfig(std::string_view id, DeviceConfigHit &hit);
+bool LookupAllowConnect(std::string_view id, bool &allowConnect);
 
 extern TCallbackBool onSeen;
 extern TCallbackFingerprint onAdd;

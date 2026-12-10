@@ -35,6 +35,30 @@ static std::string normalizeWordSeparators(const std::string& text, char replace
 std::string slugify(const std::string& text) { return normalizeWordSeparators(text, '_'); }
 std::string kebabify(const std::string& text) { return normalizeWordSeparators(text, '-'); }
 
+size_t kebabifyInto(std::string_view text, char* out, size_t cap) {
+    // normalizeWordSeparators() then trim, in one pass: a leading separator is never written
+    // and a trailing one is dropped from the length at the end.
+    size_t n = 0;
+    bool lastWasReplacement = false;
+    for (unsigned char c : text) {
+        const bool isWordChar = std::isalnum(c) || c == '_';
+        char ch;
+        if (isWordChar) {
+            ch = static_cast<char>(std::tolower(c));
+            lastWasReplacement = false;
+        } else if (!lastWasReplacement && n > 0) {
+            ch = '-';
+            lastWasReplacement = true;
+        } else {
+            continue;
+        }
+        if (n < cap) out[n] = ch;
+        n++;
+    }
+    if (lastWasReplacement) n--;
+    return n;
+}
+
 std::string hexStr(const uint8_t* data, int len) {
     std::string s(len * 2, ' ');
     for (int i = 0; i < len; ++i) {
@@ -73,19 +97,19 @@ bool hextostr(const std::string& hexStr, uint8_t* output, size_t len) {
     return true;
 }
 
-static std::string lower(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
-    return s;
-}
-
-bool prefixExists(const std::string& prefixes, const std::string& s) {
-    const std::string sLower = lower(s);
+bool prefixExists(std::string_view prefixes, std::string_view s) {
+    // Walks the list in place: the copy-and-lowercase version ran on the BLE host task for every
+    // new id, and an allocation that fails there aborts the node (no exceptions).
     size_t start = 0;
     while (start <= prefixes.size()) {
         size_t space = prefixes.find(' ', start);
-        std::string sub = prefixes.substr(start, space == std::string::npos ? std::string::npos : space - start);
-        if (!sub.empty() && sLower.compare(0, sub.size(), lower(sub)) == 0) return true;
-        if (space == std::string::npos) break;
+        std::string_view sub = prefixes.substr(start, space == std::string_view::npos ? std::string_view::npos : space - start);
+        if (!sub.empty() && s.size() >= sub.size() &&
+            std::equal(sub.begin(), sub.end(), s.begin(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            }))
+            return true;
+        if (space == std::string_view::npos) break;
         start = space + 1;
     }
     return false;

@@ -73,6 +73,7 @@ Pure logic, no MCU.
 | `test_native_govee_h5105` | Govee H5105 temperature, humidity and battery from captured packets (#2695) |
 | `test_native_cse7766` | CSE7766 frame decoding (Athom plugs) |
 | `test_native_ahtx0` | AHT20 calibration status after a NACK (#2680) — the driver compiled against host stubs |
+| `test_native_fingerprint` | The advert path compiled from `main/` against host stubs: an advert for a known fingerprint allocates nothing (counting `malloc`), the boot slab and its fallback, eviction around leases, id formats, and ids refused rather than cut |
 
 ### KSensor beacon check
 
@@ -214,4 +215,5 @@ existing suite for the shape; there are three:
 - **A driver `.cpp` that needs host stubs to win over the real headers.** This needs a case in
   `test/run.sh`: `test_native_ahtx0` is special-cased there to copy `main/AHTX0.cpp` out of
   `main/`, add it to the sources, and pass `-DSENSORS` plus its `stubs/` include path. Copying
-  that suite without adding a matching case will not build.
+  that suite without adding a matching case will not build. `test_native_fingerprint` is the
+  larger example: it copies the five advert-path sources and builds them against its `stubs/`.
