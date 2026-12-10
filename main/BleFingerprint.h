@@ -117,8 +117,6 @@ class BleFingerprint {
 
     const unsigned long getMsSinceLastSeen() const { return lastSeenMillis ? millis() - lastSeenMillis : 4294967295; };
 
-    const unsigned long getMsSinceFirstSeen() const { return millis() - firstSeenMillis; };
-
     const bool getVisible() const { return !ignore && !hidden; }
 
     const bool getAdded() const { return added; };
@@ -155,8 +153,9 @@ class BleFingerprint {
     rssi1m_t calRssi = NO_RSSI, bcnRssi = NO_RSSI, mdRssi = NO_RSSI, asRssi = NO_RSSI;  // 1 m references
     unsigned int qryAttempts = 0, qryDelayMillis = 0;
     float raw = 0, dist = 0, distVar = 0, lastReported = 0;
-    unsigned long firstSeenMillis, lastSeenMillis = 0, lastQryMillis = 0;
-    unsigned long seenCount = 1, lastSeenCount = 0;
+    unsigned long lastSeenMillis = 0, lastQryMillis = 0;
+    uint32_t intervalMs = 0;  // mean gap between adverts in the RSSI window; 0 = not known yet
+    unsigned long seenCount = 0, lastSeenCount = 0;
     BleSensorReading sensorReading;
     int8_t rssiOffset = 0;  // the rx_offset_rssi rssi was computed with, so rawRssi = rssi - rssiOffset
     std::unique_ptr<AdaptivePercentileRSSI> adaptivePercentileRSSI;
