@@ -13,6 +13,7 @@
 #include "../../main/DeviceConfigJson.h"
 #include "../../main/DeviceConfigStore.h"
 #include "../../main/IrkTable.h"
+#include "../../main/defaults.h"
 
 // Counts heap allocations, to prove the paths that run on every reconnect don't allocate.
 static size_t allocations = 0;
@@ -225,7 +226,7 @@ void test_alias_lookup_and_take(void) {
 
 // A house like the HIL one: a beacon config per node, plus phones, watches, tiles and named
 // devices. Every node holds all of them.
-void test_a_fifty_config_house_fits_ESP32_budget_and_replays_free(void) {
+void test_a_fifty_config_house_fits_and_replays_free(void) {
     std::vector<std::string> ids, aliases, names;
     for (int i = 0; i < 32; i++) {
         ids.push_back(nodeId(20 + i * 7, 10000 + i * 1543));
@@ -249,16 +250,37 @@ void test_a_fifty_config_house_fits_ESP32_budget_and_replays_free(void) {
         aliases.push_back("");
         names.push_back("");
     }
-    uint8_t buf[4096];  // DEVICE_CONFIG_BYTES on ESP32 and C3
+    uint8_t buf[DEVICE_CONFIG_BYTES];
     DeviceConfigStore s(buf, sizeof(buf));
     for (size_t i = 0; i < ids.size(); i++) TEST_ASSERT_TRUE(Put::Added == s.put({ids[i], aliases[i], names[i], -60, false}));
     std::printf("%u configs: %u of %u bytes\n", (unsigned)s.count(), (unsigned)s.used(), (unsigned)s.capacity());
-    TEST_ASSERT_LESS_THAN_UINT(2600, s.used());
+    TEST_ASSERT_EQUAL_UINT(50, s.count());
 
     size_t const a = allocations;
     for (int replay = 0; replay < 3; replay++)
         for (size_t i = 0; i < ids.size(); i++) TEST_ASSERT_TRUE(Put::Unchanged == s.put({ids[i], aliases[i], names[i], -60, false}));
     TEST_ASSERT_EQUAL_UINT(a, allocations);
+}
+
+// The shipped size holds 50 configs of 51 bytes (27% over the HIL house's 40.2 average), and
+// refuses the 51st without disturbing the 50.
+void test_shipped_size_holds_fifty_heavier_than_measured_configs(void) {
+    uint8_t buf[DEVICE_CONFIG_BYTES];
+    DeviceConfigStore s(buf, sizeof(buf));
+    char id[32];
+    std::string const name(24, 'n');
+    for (int i = 0; i < 50; i++) {
+        std::snprintf(id, sizeof(id), "md:%017d", i);  // 20 bytes, no stored prefix
+        Fields const f{id, "", name, NO_RSSI, false};
+        TEST_ASSERT_EQUAL_UINT(51, DeviceConfigStore::recordSize(f));
+        TEST_ASSERT_TRUE(Put::Added == s.put(f));
+    }
+    std::snprintf(id, sizeof(id), "md:%017d", 50);
+    TEST_ASSERT_TRUE(Put::Full == s.put({id, "", name, NO_RSSI, false}));
+    TEST_ASSERT_EQUAL_UINT(50, s.count());
+    Config c;
+    TEST_ASSERT_TRUE(s.at(49, c));
+    TEST_ASSERT_EQUAL_STRING("md:00000000000000049", c.id.c_str());
 }
 
 // The payload parse: the four keys read, the rest (x, y, z from the companion) ignored, and
@@ -389,7 +411,8 @@ int main(int, char**) {
     RUN_TEST(test_full_refuses_without_changing_anything);
     RUN_TEST(test_too_long_and_empty_id_are_refused);
     RUN_TEST(test_alias_lookup_and_take);
-    RUN_TEST(test_a_fifty_config_house_fits_ESP32_budget_and_replays_free);
+    RUN_TEST(test_a_fifty_config_house_fits_and_replays_free);
+    RUN_TEST(test_shipped_size_holds_fifty_heavier_than_measured_configs);
     RUN_TEST(test_parse_reads_the_four_keys_without_allocating);
     RUN_TEST(test_parse_alias_equal_to_id_is_no_alias);
     RUN_TEST(test_parse_malformed_reads_as_far_as_it_goes);

@@ -321,8 +321,8 @@ bool Config(std::string_view id, std::string_view json) {
         if (logFull) configsFullLogged = true;
         xSemaphoreGive(deviceConfigMutex);
         if (logFull)
-            Log.printf("Device configs full (%u bytes, %u configs): %.*s and later configs are ignored\n",
-                       (unsigned)deviceConfigs.capacity(), (unsigned)deviceConfigs.count(), (int)id.size(), id.data());
+            Log.printf("Config | store full: it holds %u configs (%u of %u bytes); %.*s and any more are refused until one is deleted\n",
+                       (unsigned)deviceConfigs.count(), (unsigned)deviceConfigs.used(), (unsigned)deviceConfigs.capacity(), (int)std::min<size_t>(id.size(), 60), id.data());
         break;
     }
 

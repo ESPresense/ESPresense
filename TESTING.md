@@ -60,7 +60,7 @@ Pure logic, no MCU.
 | `test_native_migration` | First-boot v4 → v5 settings conversion (`SettingsMigration.h`) |
 | `test_native_template` | Board template parsing (#2529) — only registered settings, validated values |
 | `test_native_watchdog` | Low-heap watchdog trip decision: debounce, and which floor is reported |
-| `test_native_device_config` | Packed device config store: add, replace in place, delete, full, alias lookup, the pending mark; an unchanged replay and the payload parse allocate nothing; the fixed IRK table, including a key added mid-lookup |
+| `test_native_device_config` | Packed device config store: add, replace in place, delete, full (the shipped size holds 50), alias lookup, the pending mark; an unchanged replay and the payload parse allocate nothing; the fixed IRK table, including a key added mid-lookup |
 | `test_native_mqtt_inbound` | Inbound MQTT reassembly: oversized or broken messages dropped before any allocation, a failed allocation drops rather than aborts; the discovery topic hash set |
 | `test_native_tele` | `/json/tele` body builder: escaping, and refuse-rather-than-truncate |
 | `test_native_output` | Relay power-on state, pin polarity, MQTT payload parsing |

@@ -145,13 +145,12 @@
 #define MQTT_MAX_INBOUND_TOPIC 256
 
 // Retained device configs (espresense/settings/+/config), packed (DeviceConfigStore.h). Every
-// node holds every config in the deployment, whatever its fingerprint cap. A 49-config house
-// (HIL pipeline 2156) packs into 1,971 bytes; a config past the end is refused with a log line.
-#if defined(ESP32S3) || defined(ESP32C6)
-#define DEVICE_CONFIG_BYTES 8192
-#else
-#define DEVICE_CONFIG_BYTES 4096
-#endif
+// node holds every config in the deployment, whatever its fingerprint cap, so it's the same on
+// every chip: a house shouldn't resolve an alias on one node and not the next. Sized for 50
+// configs. The HIL house's 49 average 40.2 bytes (1,971 total); 2,560 holds 50 at up to 51
+// bytes each (a mix 27% heavier), or about 63 at that density. Past the end a config is
+// refused, with one log line, until one is deleted.
+#define DEVICE_CONFIG_BYTES 2560
 // Identity resolving keys from irk: configs and known_irks. Each one costs an AES-128 per
 // random-address advert, so the table is small.
 #define MAX_IRKS 32
