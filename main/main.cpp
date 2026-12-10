@@ -361,8 +361,10 @@ static void setMqttUrl(const std::string &payload) {
     saved = saved && spurt("/mqtt_host", url);
     if (!saved) {
         if (c.given) {
-            spurt("/mqtt_user", oldUser);
-            spurt("/mqtt_pass", oldPass);
+            bool userBack = spurt("/mqtt_user", oldUser);
+            bool passBack = spurt("/mqtt_pass", oldPass);
+            if (!userBack || !passBack)
+                Log.println("MQTT credentials not put back: the saved Username/Password may not be the ones in use");
         }
         Log.println("MQTT server change not saved (write failed)");
         return;

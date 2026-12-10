@@ -228,6 +228,12 @@ static void mqtt_url_credentials_split_out() {
     c = MqttUrl::credentials("mqtt://ann:p@ss:w%40rd@broker/x@y");
     TEST_ASSERT_EQUAL_STRING("mqtt://broker/x@y", c.url.c_str());
     TEST_ASSERT_EQUAL_STRING("p@ss:w@rd", c.pass.c_str());
+    // The userinfo stops at the path, query or fragment.
+    c = MqttUrl::credentials("mqtt://broker:1883?x=a@b");
+    TEST_ASSERT_FALSE(c.given);
+    TEST_ASSERT_EQUAL_STRING("mqtt://broker:1883?x=a@b", c.url.c_str());
+    TEST_ASSERT_FALSE(MqttUrl::credentials("mqtt://broker#a@b").given);
+    TEST_ASSERT_EQUAL_STRING("p?w", MqttUrl::credentials("mqtt://u:p%3Fw@broker").pass.c_str());
     // User only clears the password; an empty user:pass@ clears both.
     c = MqttUrl::credentials("mqtts://ann@broker");
     TEST_ASSERT_TRUE(c.given);

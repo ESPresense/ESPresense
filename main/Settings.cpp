@@ -399,8 +399,8 @@ bool spurt(const std::string& fn, const std::string& content) {
     FILE* f = fopen(path(fn).c_str(), "w");
     if (!f) return false;
     size_t w = fwrite(content.data(), 1, content.size(), f);
-    fclose(f);
-    return w == content.size();
+    bool closed = fclose(f) == 0;  // the final flush happens here
+    return w == content.size() && closed;
 }
 
 bool exists(const std::string& fn) {

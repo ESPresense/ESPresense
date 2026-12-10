@@ -71,14 +71,15 @@ inline std::string percentDecoded(const std::string& s) {
     return out;
 }
 
-// The userinfo ends at the last @ before the path, so a raw @ in the password still works.
+// The userinfo ends at the last @ before the path, query or fragment, so a raw @ in the password
+// still works; a / ? or # in it must be %-encoded.
 inline Credentials credentials(const std::string& url) {
     Credentials c;
     c.url = url;
     auto p = url.find("://");
     if (p == std::string::npos) return c;
     auto start = p + 3;
-    auto end = url.find('/', start);
+    auto end = url.find_first_of("/?#", start);
     auto at = url.rfind('@', end == std::string::npos ? std::string::npos : end);
     if (at == std::string::npos || at < start) return c;
     std::string info = url.substr(start, at - start);
