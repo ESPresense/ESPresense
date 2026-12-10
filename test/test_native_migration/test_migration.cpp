@@ -218,6 +218,35 @@ static void mqtt_url_set_refusals() {
     TEST_ASSERT_NOT_EQUAL(0, MqttUrl::refuseSet("mqtts://").size());
 }
 
+static void mqtt_url_credentials_split_out() {
+    auto c = MqttUrl::credentials("mqtts://ann:s3cret@broker:9883");
+    TEST_ASSERT_TRUE(c.given);
+    TEST_ASSERT_EQUAL_STRING("mqtts://broker:9883", c.url.c_str());
+    TEST_ASSERT_EQUAL_STRING("ann", c.user.c_str());
+    TEST_ASSERT_EQUAL_STRING("s3cret", c.pass.c_str());
+    // A raw or %-encoded @ or : in the password; the userinfo ends at the last @ before the path.
+    c = MqttUrl::credentials("mqtt://ann:p@ss:w%40rd@broker/x@y");
+    TEST_ASSERT_EQUAL_STRING("mqtt://broker/x@y", c.url.c_str());
+    TEST_ASSERT_EQUAL_STRING("p@ss:w@rd", c.pass.c_str());
+    // User only clears the password; an empty user:pass@ clears both.
+    c = MqttUrl::credentials("mqtts://ann@broker");
+    TEST_ASSERT_TRUE(c.given);
+    TEST_ASSERT_EQUAL_STRING("ann", c.user.c_str());
+    TEST_ASSERT_EQUAL_STRING("", c.pass.c_str());
+    c = MqttUrl::credentials("mqtts://:@broker");
+    TEST_ASSERT_TRUE(c.given);
+    TEST_ASSERT_EQUAL_STRING("", c.user.c_str());
+    TEST_ASSERT_EQUAL_STRING("mqtts://broker", c.url.c_str());
+    // No userinfo: untouched.
+    c = MqttUrl::credentials("mqtts://[fd00::5]:8883");
+    TEST_ASSERT_FALSE(c.given);
+    TEST_ASSERT_EQUAL_STRING("mqtts://[fd00::5]:8883", c.url.c_str());
+    TEST_ASSERT_FALSE(MqttUrl::credentials("broker.lan").given);
+    TEST_ASSERT_EQUAL_STRING("mqtts://broker", MqttUrl::redacted("mqtts://ann:s3cret@broker").c_str());
+    // Credentials but no host is still refused.
+    TEST_ASSERT_NOT_EQUAL(0, MqttUrl::refuseSet(MqttUrl::credentials("mqtts://ann:pw@").url).size());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(fresh_install_only_marks_itself);
@@ -240,5 +269,6 @@ int main(int, char**) {
     RUN_TEST(mqtt_failed_write_keeps_the_old_keys);
     RUN_TEST(mqtt_url_helpers);
     RUN_TEST(mqtt_url_set_refusals);
+    RUN_TEST(mqtt_url_credentials_split_out);
     return UNITY_END();
 }

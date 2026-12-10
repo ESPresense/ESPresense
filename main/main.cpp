@@ -200,6 +200,13 @@ void setupNetwork() {
     mqttUri = MqttUrl::uri(Settings::string("mqtt_host", DEFAULT_MQTT_HOST, "Server"));
     mqttUser = Settings::pstring("mqtt_user", DEFAULT_MQTT_USER, "Username");
     mqttPass = Settings::pstring("mqtt_pass", DEFAULT_MQTT_PASSWORD, "Password");
+    // user:pass@ typed into Server wins over Username/Password, as it would in esp-mqtt, but
+    // never reaches a log.
+    if (auto c = MqttUrl::credentials(mqttUri); c.given) {
+        mqttUri = c.url;
+        mqttUser = c.user;
+        mqttPass = c.pass;
+    }
     bool mqttTls = MqttUrl::tls(mqttUri);
     if (!MqttUrl::supported(mqttUri)) Log.printf("MQTT server %s: only mqtt:// and mqtts:// are supported\n", mqttUri.c_str());
     mqttCa = Settings::file("mqtt_ca", "CA certificate (PEM); empty = public CAs");
@@ -335,20 +342,32 @@ void setupNetwork() {
 }
 
 // mqtt-url/set: move to another broker, then restart. Works from the wildcard topic and retained
-// messages, so one retained publish moves the fleet; the URL already in use is a no-op, so the
-// retained message doesn't restart the node again.
-static void setMqttUrl(const std::string &url) {
-    if (url == mqttUri) return;
+// messages, so one retained publish moves the fleet; the broker already in use is a no-op, so the
+// retained message doesn't restart the node again. mqtts://user:pass@broker also replaces the
+// Username and Password, in the same change; without user:pass@ they're kept.
+static void setMqttUrl(const std::string &payload) {
+    auto c = MqttUrl::credentials(payload);
+    const std::string &url = c.url;
+    if (url == mqttUri && (!c.given || (c.user == mqttUser && c.pass == mqttPass))) return;
     auto why = MqttUrl::refuseSet(url);
     if (!why.empty()) {
         Log.printf("MQTT server %s refused: %s\n", url.c_str(), why.c_str());
         return;
     }
-    if (!spurt("/mqtt_host", url)) {
+    // The credentials go first and the server last, so a failed write puts back what was there
+    // and the node never restarts into a half-applied change.
+    std::string oldUser = Settings::slurp("/mqtt_user"), oldPass = Settings::slurp("/mqtt_pass");
+    bool saved = !c.given || (spurt("/mqtt_user", c.user) && spurt("/mqtt_pass", c.pass));
+    saved = saved && spurt("/mqtt_host", url);
+    if (!saved) {
+        if (c.given) {
+            spurt("/mqtt_user", oldUser);
+            spurt("/mqtt_pass", oldPass);
+        }
         Log.println("MQTT server change not saved (write failed)");
         return;
     }
-    Log.printf("MQTT server changing to %s; restarting\n", url.c_str());
+    Log.printf("MQTT server changing to %s%s; restarting\n", url.c_str(), c.given ? " with new credentials" : "");
     esp_restart();
 }
 
@@ -368,7 +387,10 @@ void onMqttMessage(const char *topic, const char *payload) {
         auto commandPos = top.rfind('/', setPos - 1);
         if (commandPos == std::string::npos) goto skip;
         auto command = top.substr(commandPos + 1, setPos - commandPos - 1);
-        Log.printf("%u Set    | %s to %s\n", (unsigned)xPortGetCoreID(), command.c_str(), pay.c_str());
+        Log.printf("%u Set    | %s to %s\n", (unsigned)xPortGetCoreID(), command.c_str(),
+                   command == "wifi-password" ? "(hidden)"
+                   : command == "mqtt-url"    ? MqttUrl::redacted(pay).c_str()
+                                              : pay.c_str());
 
         bool changed = false;
         if (command == "restart" || command == "reboot")
