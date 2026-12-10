@@ -6,7 +6,7 @@ static inline uint32_t millis() { return (uint32_t)(esp_timer_get_time() / 1000)
 template <typename T> static inline T constrain(T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 AdaptivePercentileRSSI::AdaptivePercentileRSSI(uint32_t timeWindowMs, uint16_t initialMaxReadings)
-    : timeWindowMs(timeWindowMs),
+    : timeWindowMs(std::min(timeWindowMs, MAX_WINDOW_MS)),
       maxReadings(constrain(initialMaxReadings, MIN_READINGS, MAX_READINGS)),
       head(0),
       tail(0),
@@ -20,7 +20,8 @@ AdaptivePercentileRSSI::~AdaptivePercentileRSSI() {
 }
 
 AdaptivePercentileRSSI::AdaptivePercentileRSSI(const AdaptivePercentileRSSI& other)
-    : timeWindowMs(other.timeWindowMs),
+    : newestTimestamp(other.newestTimestamp),
+      timeWindowMs(other.timeWindowMs),
       maxReadings(other.maxReadings),
       head(other.head),
       tail(other.tail),
@@ -45,6 +46,7 @@ AdaptivePercentileRSSI& AdaptivePercentileRSSI::operator=(const AdaptivePercenti
         delete[] readings;
 
         // Copy all member variables
+        newestTimestamp = other.newestTimestamp;
         timeWindowMs = other.timeWindowMs;
         maxReadings = other.maxReadings;
         head = other.head;
@@ -64,23 +66,21 @@ AdaptivePercentileRSSI& AdaptivePercentileRSSI::operator=(const AdaptivePercenti
     return *this;
 }
 
-void AdaptivePercentileRSSI::addMeasurement(float rssi) {
-    uint32_t currentTime = millis();
-    const uint32_t elapsed = count ? currentTime - readings[(head + maxReadings - 1) % maxReadings].timestamp : 0;
-
-    // Add new reading to the circular buffer
-    if (count < maxReadings) {
-        readings[head] = {rssi, currentTime};
-        head = (head + 1) % maxReadings;
-        count++;
+void AdaptivePercentileRSSI::addMeasurement(int8_t rssi) {
+    const uint32_t currentTime = millis();
+    const uint32_t elapsed = count ? currentTime - newestTimestamp : 0;
+    // Expire against the old anchor, including after a gap longer than 65535 ms.
+    if (elapsed > timeWindowMs) {
+        count = 0;
+        tail = head;
     } else {
-        readings[head] = {rssi, currentTime};
-        head = (head + 1) % maxReadings;
-        tail = (tail + 1) % maxReadings;
+        removeExpiredReadings(currentTime);
     }
-
-    // Remove expired readings
-    removeExpiredReadings(currentTime);
+    newestTimestamp = currentTime;
+    readings[head] = {static_cast<uint16_t>(currentTime), rssi};
+    head = (head + 1) % maxReadings;
+    if (count < maxReadings) ++count;
+    else tail = (tail + 1) % maxReadings;
 
     updateEstimate(currentTime, elapsed);
 
@@ -93,7 +93,7 @@ void AdaptivePercentileRSSI::addMeasurement(float rssi) {
 
 void AdaptivePercentileRSSI::removeExpiredReadings(uint32_t currentTime) {
     while (count > 0) {
-        uint32_t age = currentTime - readings[tail].timestamp;
+        uint32_t age = currentTime - timestampAt(tail);
 
         if (age > timeWindowMs) {
             tail = (tail + 1) % maxReadings;
@@ -109,7 +109,7 @@ void AdaptivePercentileRSSI::adjustBufferSize(uint32_t currentTime) {
     if (count == 0) return;
 
     // Calculate the rate of incoming readings (readings per second)
-    float elapsedSeconds = (currentTime - readings[tail].timestamp) / 1000.0f;
+    float elapsedSeconds = (currentTime - timestampAt(tail)) / 1000.0f;
     if (elapsedSeconds <= 0) return;
 
     float readingsPerSecond = count / elapsedSeconds;
@@ -171,7 +171,7 @@ void AdaptivePercentileRSSI::updateEstimate(uint32_t now, uint32_t elapsed) {
     uint16_t recent = 0, idx = head;
     while (recent < count) {
         idx = idx == 0 ? maxReadings - 1 : idx - 1;
-        if (recent >= 5 && now - readings[idx].timestamp > recentMs) break;
+        if (recent >= 5 && now - timestampAt(idx) > recentMs) break;
         ++recent;
     }
     const WindowStats fast = recent == count ? full : windowStats(recent, 1.5f);
@@ -202,12 +202,11 @@ float AdaptivePercentileRSSI::getMedianIQR(float k) {
 AdaptivePercentileRSSI::WindowStats AdaptivePercentileRSSI::windowStats(uint16_t count, float k) const {
     if (count == 0) return {};
 
-    // 1) Copy the requested number of newest readings into a scratch array. This runs on every advertisement, so a
-    // new[]/delete[] here was up to 800 bytes of heap churn per advert (#2309). The constructor
-    // caps maxReadings at MAX_READINGS, so the buffer always fits.
+    // Reuse scratch space across advertisements to avoid per-advert heap churn (#2309).
+    // The constructor caps maxReadings at MAX_READINGS, so the buffer always fits.
     // ponytail: one shared buffer, only safe while BleFingerprint::seen() on the NimBLE host task
     // is the sole caller; give each caller its own buffer if that ever changes.
-    static float vals[MAX_READINGS];
+    static int8_t vals[MAX_READINGS];
     uint16_t idx = (head + maxReadings - count) % maxReadings;
 
     for (uint16_t i = 0; i < count; ++i) {
@@ -255,14 +254,15 @@ uint16_t AdaptivePercentileRSSI::getReadingCount() {
 float AdaptivePercentileRSSI::getAverageInterval() {
     if (count < 2) return 0;
 
-    uint32_t firstTimestamp = readings[tail].timestamp;
-    uint32_t lastTimestamp = readings[(head + maxReadings - 1) % maxReadings].timestamp;
+    uint32_t firstTimestamp = timestampAt(tail);
+    uint32_t lastTimestamp = timestampAt((head + maxReadings - 1) % maxReadings);
 
     return (lastTimestamp - firstTimestamp) / (float)(count - 1);
 }
 
 void AdaptivePercentileRSSI::setTimeWindow(uint32_t newTimeWindowMs) {
     // Called on every advertisement, so the common case (unchanged window) must be free.
+    newTimeWindowMs = std::min(newTimeWindowMs, MAX_WINDOW_MS);
     if (newTimeWindowMs == timeWindowMs) return;
     timeWindowMs = newTimeWindowMs;
 
@@ -289,7 +289,7 @@ float AdaptivePercentileRSSI::getRSSIVariance() {
 
     // Calculate sum and sum of squares in one pass
     for (uint16_t i = 0; i < count; i++) {
-        uint32_t age = currentTime - readings[idx].timestamp;
+        uint32_t age = currentTime - timestampAt(idx);
 
         // Include only readings within the time window
         if (age <= timeWindowMs) {
@@ -323,7 +323,7 @@ float AdaptivePercentileRSSI::getDistanceVariance(float refRSSI, float pathLossE
 
     // Calculate sum and sum of squares of distances in one pass
     for (uint16_t i = 0; i < count; i++) {
-        uint32_t age = currentTime - readings[idx].timestamp;
+        uint32_t age = currentTime - timestampAt(idx);
 
         // Include only readings within the time window
         if (age <= timeWindowMs) {
