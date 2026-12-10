@@ -61,7 +61,7 @@ bool Loop() {
     if (enrolling != lastEnrolling) {
         if (enrolling) {
             Ble::Server::AdvertiseConnectable();
-            Log.printf("%u Advert | HID\n", (unsigned)xPortGetCoreID());
+            Log.printf("%u Advert | HRM+HID\n", (unsigned)xPortGetCoreID());
         } else {
             Ble::Server::AdvertiseRaw(beaconAdv, beaconAdvLen);
             Log.printf("%u Advert | iBeacon\n", (unsigned)xPortGetCoreID());
