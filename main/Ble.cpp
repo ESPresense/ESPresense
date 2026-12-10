@@ -576,13 +576,13 @@ bool AdvertiseConnectable() {
     StopAdvertising();
     struct ble_hs_adv_fields f = {};
     f.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    // Samsung One UI 7+ hides "unsupported" LE devices from Bluetooth settings; a Heart Rate
-    // appearance didn't get past it (#1849), so the enroll advert looks like a keyboard (HID 0x1812,
-    // appearance 0x03C1), as irk-capture does. Only the advert claims HID: the GATT table has no HID
-    // service, and Enrollment drops the link as soon as it has the IRK.
-    ble_uuid16_t hid = BLE_UUID16_INIT(0x1812);
-    f.uuids16 = &hid;
-    f.num_uuids16 = 1;
+    // Heart Rate (0x180D) is what Apple Watch pairs with. Samsung One UI 7+ hides "unsupported" LE
+    // devices from Bluetooth settings and a Heart Rate appearance alone didn't get past it (#1849), so
+    // the advert also lists HID (0x1812) with the Keyboard appearance, as irk-capture does. The GATT
+    // table has no HID service, and Enrollment drops the link as soon as it has the IRK.
+    ble_uuid16_t uuids[] = {BLE_UUID16_INIT(0x180D), BLE_UUID16_INIT(0x1812)};
+    f.uuids16 = uuids;
+    f.num_uuids16 = 2;
     f.uuids16_is_complete = 1;
     f.slave_itvl_range = (uint8_t*)"\x06\x00\x12\x00";
     f.appearance = kAppearance;
