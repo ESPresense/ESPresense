@@ -92,6 +92,8 @@ class MqttInbound {
         return Result::Dropped;
     }
 
+    // The same as util.h's FreeDeleter/MallocPtr. Not that header: it pulls in ESP-IDF and
+    // FreeRTOS, and this one is compiled by the host tests.
     struct Free {
         void operator()(char* p) const { std::free(p); }
     };
