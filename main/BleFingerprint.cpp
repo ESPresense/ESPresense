@@ -122,13 +122,13 @@ bool BleFingerprint::setId(const std::string &newId, short newIdType, const std:
         countable = !ignore && !hidden && !BleFingerprintCollection::countIds.empty() && prefixExists(BleFingerprintCollection::countIds, newId);
         hidden = newHidden;
         added = false;
+        id = newId;
         auto timeSlot = calculateTimeSlot();
         uint64_t baseInterval = (uint64_t)BleFingerprintCollection::skipMs;
         uint64_t offset_ms = ((uint64_t)timeSlot * (baseInterval / MAX_TIME_SLOTS));
         uint64_t now_ms = getNowMs();
         uint64_t current_interval_start = baseInterval ? (now_ms / baseInterval) * baseInterval : now_ms;
         nextReportMs = current_interval_start + offset_ms;
-        id = newId;
         isNode = startsWith(newId, "node:");
     }
 
@@ -546,7 +546,8 @@ bool BleFingerprint::report(JsonObject *doc) {
 
     if (!fill(doc)) return false;
     auto skipMs = (uint64_t)BleFingerprintCollection::skipMs;
-    nextReportMs = now_ms + (skipMs ? (skipMs - (now_ms % skipMs)) % skipMs : 0);
+    nextReportMs = skipMs ? now_ms - (now_ms % skipMs) + calculateTimeSlot() * (skipMs / MAX_TIME_SLOTS) : now_ms;
+    if (nextReportMs <= now_ms) nextReportMs += skipMs;
     lastReported = dist;
     reported = true;
     return true;
