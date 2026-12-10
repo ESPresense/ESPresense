@@ -222,9 +222,9 @@ std::string modelNumber = "ESPresense";
 uint16_t hrValHandle = 0;
 int peripheralConns = 0;
 bool advertising = false;
-// GAP appearance 0x0341 = Heart Rate Belt, matching the Heart Rate service. Advertised and
-// exposed by the GAP service; the spec requires the two to agree.
-constexpr uint16_t kAppearance = 0x0341;
+// GAP appearance 0x03C1 = Keyboard. Advertised and exposed by the GAP service; the spec requires
+// the two to agree.
+constexpr uint16_t kAppearance = 0x03C1;
 
 const ble_uuid16_t uHrm = BLE_UUID16_INIT(0x180D), uHrMeas = BLE_UUID16_INIT(0x2A37);
 const ble_uuid16_t uDevInfo = BLE_UUID16_INIT(0x180A), uManuf = BLE_UUID16_INIT(0x2A29), uAppearance = BLE_UUID16_INIT(0x2A01), uModel = BLE_UUID16_INIT(0x2A24);
@@ -576,13 +576,15 @@ bool AdvertiseConnectable() {
     StopAdvertising();
     struct ble_hs_adv_fields f = {};
     f.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    ble_uuid16_t hrm = BLE_UUID16_INIT(0x180D);
-    f.uuids16 = &hrm;
+    // Samsung One UI 7+ hides "unsupported" LE devices from Bluetooth settings; a Heart Rate
+    // appearance didn't get past it (#1849), so the enroll advert looks like a keyboard (HID 0x1812,
+    // appearance 0x03C1), as irk-capture does. Only the advert claims HID: the GATT table has no HID
+    // service, and Enrollment drops the link as soon as it has the IRK.
+    ble_uuid16_t hid = BLE_UUID16_INIT(0x1812);
+    f.uuids16 = &hid;
     f.num_uuids16 = 1;
     f.uuids16_is_complete = 1;
     f.slave_itvl_range = (uint8_t*)"\x06\x00\x12\x00";
-    // Some phones (Samsung One UI 7+) only list a device in Bluetooth settings when it advertises a
-    // recognised GAP appearance.
     f.appearance = kAppearance;
     f.appearance_is_present = 1;
     if (ble_gap_adv_set_fields(&f) != 0) return false;
