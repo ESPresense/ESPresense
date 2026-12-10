@@ -329,19 +329,21 @@ esp_err_t notFound(httpd_req_t* req, httpd_err_code_t) {
 
 // --- websocket ---------------------------------------------------------------------------------
 
-std::string stateJson() {
+// Null when the heap can't hold it: every caller drops the frame rather than abort.
+MallocPtr<char> stateJson(size_t& len) {
     DynamicJsonDocument doc(256);
     JsonObject root = doc.to<JsonObject>();
     serializeState(root);
     serializeInfo(root);
-    std::string out;
-    serializeJson(doc, out);
+    len = measureJson(doc);
+    auto out = mallocArray<char>(len + 1);
+    if (out) serializeJson(doc, out.get(), len + 1);
     return out;
 }
 
 // Runs on the httpd task (queued from wherever SendState was called).
 void wsBroadcast(void* arg) {
-    std::unique_ptr<std::string> msg((std::string*)arg);
+    MallocPtr<char> msg((char*)arg);
     if (!server || !wsEnabled) return;
     size_t n = CONFIG_LWIP_MAX_SOCKETS;
     int fds[CONFIG_LWIP_MAX_SOCKETS];
@@ -350,8 +352,8 @@ void wsBroadcast(void* arg) {
         if (httpd_ws_get_fd_info(server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) continue;
         httpd_ws_frame_t frame = {};
         frame.type = HTTPD_WS_TYPE_TEXT;
-        frame.payload = (uint8_t*)msg->c_str();
-        frame.len = msg->size();
+        frame.payload = (uint8_t*)msg.get();
+        frame.len = strlen(msg.get());
         httpd_ws_send_frame_async(server, fds[i], &frame);
     }
 }
@@ -360,17 +362,19 @@ esp_err_t wsHandler(httpd_req_t* req) {
     if (req->method == HTTP_GET) {  // handshake done; push current state
         if (!wsEnabled) return ESP_FAIL;
         httpd_ws_frame_t frame = {};
-        std::string msg = stateJson();
+        size_t len = 0;
+        auto msg = stateJson(len);
+        if (!msg) return ESP_FAIL;
         frame.type = HTTPD_WS_TYPE_TEXT;
-        frame.payload = (uint8_t*)msg.c_str();
-        frame.len = msg.size();
+        frame.payload = (uint8_t*)msg.get();
+        frame.len = len;
         return httpd_ws_send_frame(req, &frame);
     }
     httpd_ws_frame_t frame = {};
     frame.type = HTTPD_WS_TYPE_TEXT;
     if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) return ESP_FAIL;
     if (frame.len == 0 || frame.len > 512) return ESP_OK;
-    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[frame.len + 1]);
+    auto buf = mallocArray<uint8_t>(frame.len + 1);
     if (!buf) return ESP_FAIL;
     frame.payload = buf.get();
     if (httpd_ws_recv_frame(req, &frame, frame.len) != ESP_OK) return ESP_FAIL;
@@ -558,9 +562,10 @@ void UpdateEnd() { wsEnabled = true; }
 
 void SendState() {
     if (!server) return;
-    auto* msg = new (std::nothrow) std::string(stateJson());
+    size_t len = 0;
+    auto msg = stateJson(len);
     if (!msg) return;
-    if (httpd_queue_work(server, wsBroadcast, msg) != ESP_OK) delete msg;
+    if (httpd_queue_work(server, wsBroadcast, msg.get()) == ESP_OK) msg.release();  // wsBroadcast frees it
 }
 
 }  // namespace HttpWebServer
