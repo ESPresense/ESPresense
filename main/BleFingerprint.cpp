@@ -514,6 +514,7 @@ bool BleFingerprint::fill(JsonObject *doc) {
 }
 
 uint8_t BleFingerprint::calculateTimeSlot() {
+    FieldLock lock;
     if (id.empty()) return 0;
     uint32_t hash = 5381;  // djb2
     for (size_t i = 0; i < id.length(); i++)
