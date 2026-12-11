@@ -549,6 +549,24 @@ static void name_shares_the_buffer_and_id_is_never_cut(void) {
     TEST_ASSERT_TRUE(BleFingerprintCollection::Config(cfgB, json));
 }
 
+// A name cut to fit beside a long id ends on a whole UTF-8 character, never part-way through one.
+static void cut_names_stay_valid_utf8(void) {
+    const std::string twoE = "\xc3\xa9\xc3\xa9";  // "éé", two 2-byte characters
+
+    Adv a = named(nextAddr++);
+    a.seen();
+    auto *f = find(a);
+    TEST_ASSERT_TRUE(f->setId(std::string(FINGERPRINT_ID_MAX - 2, 'q'), ID_TYPE_ALIAS, twoE));  // room 3: one é
+    TEST_ASSERT_EQUAL_STRING("\xc3\xa9", f->getName().c_str());
+
+    Adv b = named(nextAddr++);
+    b.seen();
+    f = find(b);
+    f->setName(twoE);
+    TEST_ASSERT_TRUE(f->setId(std::string(FINGERPRINT_ID_MAX, 'r'), ID_TYPE_ALIAS));  // storeId keeps 1 byte: none of é
+    TEST_ASSERT_EQUAL_STRING("", f->getName().c_str());
+}
+
 static void too_long_ids_are_refused_not_cut(void) {
     clearLog();
     Adv a = named(nextAddr++);
@@ -643,6 +661,7 @@ int main(void) {
     RUN_TEST(new_devices_admitted_while_another_task_notifies_deletions);
     RUN_TEST(filter_allocation_failure_skips_the_advert);
     RUN_TEST(name_shares_the_buffer_and_id_is_never_cut);
+    RUN_TEST(cut_names_stay_valid_utf8);
     RUN_TEST(too_long_ids_are_refused_not_cut);
     RUN_TEST(string_helpers_match_the_old_ones);
     return UNITY_END();

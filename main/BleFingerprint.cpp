@@ -147,16 +147,23 @@ BleFingerprint::BleFingerprint(const Ble::Advert *advertisedDevice) {
     fingerprintAddress();
 }
 
+// The longest prefix of s[0..len) within max bytes that doesn't end part-way through a UTF-8
+// character, so a cut name still goes out as valid JSON text.
+static size_t utf8Fit(const char *s, size_t len, size_t max) {
+    if (len <= max) return len;
+    size_t n = max;
+    while (n > 0 && (static_cast<uint8_t>(s[n]) & 0xC0) == 0x80) n--;  // s[n] continues a character
+    return n;
+}
+
 void BleFingerprint::storeName(std::string_view newName) {
-    size_t room = FINGERPRINT_TEXT_SIZE - idLen;
-    nameLen = newName.size() < room ? newName.size() : room;
+    nameLen = utf8Fit(newName.data(), newName.size(), FINGERPRINT_TEXT_SIZE - idLen);
     memmove(text + idLen, newName.data(), nameLen);
 }
 
 void BleFingerprint::storeId(std::string_view newId) {
     // The name moves to sit after the new id, cut to what is left. memmove: it overlaps itself.
-    size_t room = FINGERPRINT_TEXT_SIZE - newId.size();
-    size_t keep = nameLen < room ? nameLen : room;
+    size_t keep = utf8Fit(text + idLen, nameLen, FINGERPRINT_TEXT_SIZE - newId.size());
     memmove(text + newId.size(), text + idLen, keep);
     memcpy(text, newId.data(), newId.size());
     idLen = newId.size();
@@ -787,7 +794,8 @@ bool BleFingerprint::query() {
         Ble::Client client;
         if (client.connect(address, 5000)) {
             if (allowQuery) {
-                if (idText.view().substr(0, 6) == "flora:")
+                // The id again, not idText: a config can change it during the connect wait.
+                if (getId().view().substr(0, 6) == "flora:")
                     success = MiFloraHandler::requestData(client, this);
                 else
                     success = NameModelHandler::requestData(client, this);
