@@ -94,11 +94,11 @@ void Logger::write(const uint8_t *data, size_t len) {
     logBuf[logLen] = 0;
 }
 void Logger::print(const char *s) { write((const uint8_t *)s, strlen(s)); }
-void Logger::printf(const char *fmt, ...) {
+void Logger::printf(const char *fmt, ...) {  /* Flawfinder: ignore */
     char buf[256];
     va_list args;
     va_start(args, fmt);
-    int n = vsnprintf(buf, sizeof(buf), fmt, args);
+    int n = vsnprintf(buf, sizeof(buf), fmt, args);  /* Flawfinder: ignore */
     va_end(args);
     if (n > 0) write((const uint8_t *)buf, (size_t)n < sizeof(buf) ? n : sizeof(buf) - 1);
 }

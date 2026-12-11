@@ -55,14 +55,14 @@ inline char *ble_uuid_to_str(const ble_uuid_t *uuid, char *dst) {
     const uint8_t *u8p;
     switch (uuid->type) {
         case BLE_UUID_TYPE_16:
-            sprintf(dst, "0x%04" PRIx16, ((const ble_uuid16_t *)uuid)->value);
+            snprintf(dst, BLE_UUID_STR_LEN, "0x%04x", (unsigned)((const ble_uuid16_t *)uuid)->value);
             break;
         case BLE_UUID_TYPE_32:
-            sprintf(dst, "0x%08" PRIx32, ((const ble_uuid32_t *)uuid)->value);
+            snprintf(dst, BLE_UUID_STR_LEN, "0x%08lx", (unsigned long)((const ble_uuid32_t *)uuid)->value);
             break;
         case BLE_UUID_TYPE_128:
             u8p = ((const ble_uuid128_t *)uuid)->value;
-            sprintf(dst, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+            snprintf(dst, BLE_UUID_STR_LEN, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
                     u8p[15], u8p[14], u8p[13], u8p[12], u8p[11], u8p[10], u8p[9], u8p[8],
                     u8p[7], u8p[6], u8p[5], u8p[4], u8p[3], u8p[2], u8p[1], u8p[0]);
             break;
