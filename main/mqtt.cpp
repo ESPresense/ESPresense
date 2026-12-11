@@ -33,6 +33,10 @@ namespace {
 esp_mqtt_client_handle_t client = nullptr;
 bool isConnected = false;
 MqttInbound inbound(MQTT_MAX_INBOUND_PAYLOAD, MQTT_MAX_INBOUND_TOPIC);
+// onMqttMessage is reading views into inbound. A publish from inside it (deleteConfig) can fail,
+// abort the connection and run MQTT_EVENT_DISCONNECTED nested on this task: that must not free
+// the buffer under it.
+bool dispatching = false;
 
 std::string ownDiscoveryFilter;  // <prefix>/+/espresense_<chip>/+/config while subscribed
 esp_timer_handle_t pruneTimer = nullptr;
@@ -93,7 +97,7 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
             // The broker may have come back without its retained messages (no persistence), and
             // Home Assistant then has no configs left to rediscover this node from.
             sentDiscovery = false;
-            inbound.release();  // a message cut off mid-chunk
+            if (!dispatching) inbound.release();  // a message cut off mid-chunk
             GUI::Connected(true, false);
             Log.println("Disconnected from MQTT");
             break;
@@ -118,12 +122,15 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
             }
             if (skippingMessage) break;
             // Large messages arrive in chunks; the topic only comes with the first one.
+            if (dispatching) break;  // nested inside onMqttMessage: a new feed() would free its views
             auto r = inbound.feed(ev->topic, ev->current_data_offset == 0 ? ev->topic_len : 0, ev->data, ev->data_len, ev->current_data_offset, ev->total_data_len);
             if (r == MqttInbound::Result::Dropped)
                 Log.printf("MQTT: dropped %d byte message on %.*s (%s)\n", ev->total_data_len,
                            ev->current_data_offset == 0 ? (int)std::min(ev->topic_len, 96) : 0, ev->current_data_offset == 0 ? ev->topic : "", inbound.reason());
             if (r != MqttInbound::Result::Ready) break;
+            dispatching = true;
             onMqttMessage(std::string_view(inbound.topic(), inbound.topicLen()), std::string_view(inbound.payload(), inbound.payloadLen()));
+            dispatching = false;
             inbound.release();
             break;
         }

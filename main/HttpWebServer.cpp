@@ -6,6 +6,7 @@
 
 #include "ArduinoJson.h"
 #include "BleFingerprintCollection.h"
+#include "DeviceConfigStore.h"
 #include "Enrollment.h"
 #include "HttpStatic.h"
 #include "Network.h"
@@ -196,9 +197,14 @@ esp_err_t serveJson(httpd_req_t* req) {
         return sendJsonStr(req, "429 Too Many Requests", "{\"error\":\"low memory\"}");
     DynamicJsonDocument item(ITEM_JSON_SIZE);
     if (item.capacity() == 0) return sendJsonStr(req, "429 Too Many Requests", "{\"error\":\"low memory\"}");
-    servingJson = true;
     bool devices = path.find("devices") != std::string::npos;
     bool configs = path.find("configs") != std::string::npos;
+    // The config list is one snapshot of the store, so a config deleted mid-response can't make
+    // the listing skip another. Taken here, before the response starts, so a failure is a 429.
+    MallocPtr<uint8_t> snapshot;
+    if (configs && !(snapshot = mallocArray<uint8_t>(DEVICE_CONFIG_BYTES)))
+        return sendJsonStr(req, "429 Too Many Requests", "{\"error\":\"low memory\"}");
+    servingJson = true;
     std::string dummy;
     bool showAll = queryParam(req, "showAll", dummy);
 
@@ -240,9 +246,12 @@ esp_err_t serveJson(httpd_req_t* req) {
     if (configs) {
         raw(",\"configs\":[");
         bool first = true;
-        // One config at a time under the store's lock, never across a network write.
+        // Copied in one step under the store's lock, read back after it's released.
+        uint16_t count = 0;
+        size_t const used = BleFingerprintCollection::CopyDeviceConfigs(snapshot.get(), DEVICE_CONFIG_BYTES, count);
+        DeviceConfigStore const list(snapshot.get(), used, count);
         DeviceConfig c;
-        for (size_t i = 0; BleFingerprintCollection::DeviceConfigAt(i, c); ++i) {
+        for (size_t i = 0; list.at(i, c); ++i) {
             JsonObject node = item.to<JsonObject>();
             node["id"] = c.id;
             node["alias"] = c.alias;

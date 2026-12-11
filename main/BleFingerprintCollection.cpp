@@ -299,31 +299,34 @@ bool Config(std::string_view id, std::string_view json) {
         return false;
     }
 
-    // Another id with this alias is dropped and deleted from the broker (one at a time:
-    // deleteConfig publishes, which mustn't happen under the mutex).
+    // An irk: id that isn't a key is refused before anything is stored.
+    bool const isIrk = id.size() >= 4 && id.substr(0, 4) == "irk:";
+    uint8_t irk[IrkTable<MAX_IRKS>::kKeyBytes];
+    if (isIrk && !hexToKey(id.substr(4), irk)) {
+        Log.printf("Config | %.*s: not an IRK (32 hex digits), ignored\n", (int)std::min<size_t>(id.size(), 64), id.data());
+        return false;
+    }
+
+    // Another id with this alias is replaced in the same step; it's deleted from the broker
+    // after the new config is stored (outside the mutex: deleteConfig publishes).
     char taken[DeviceConfigStore::kMaxField + 1];
-    DeviceConfigStore::Put result;
-    for (;;) {
-        if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
-            log_e("Couldn't take deviceConfigMutex in Config!");
-            return false;
-        }
-        if (deviceConfigs.takeAlias(config.alias, id, taken)) {
-            xSemaphoreGive(deviceConfigMutex);
-            if (freeHeap() < MQTT_MIN_FREE_MEMORY || maxAllocHeap() < MIN_MAX_ALLOC_HEAP)
-                Log.printf("Config | %s: low memory, not deleted from the broker\n", taken);
-            else
-                deleteConfig(taken);
-            continue;
-        }
-        result = deviceConfigs.put(config);
-        bool const logFull = result == DeviceConfigStore::Put::Full && !configsFullLogged;
-        if (logFull) configsFullLogged = true;
-        xSemaphoreGive(deviceConfigMutex);
-        if (logFull)
-            Log.printf("Config | store full: it holds %u configs (%u of %u bytes); %.*s and any more are refused until one is deleted\n",
-                       (unsigned)deviceConfigs.count(), (unsigned)deviceConfigs.used(), (unsigned)deviceConfigs.capacity(), (int)std::min<size_t>(id.size(), 60), id.data());
-        break;
+    if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
+        log_e("Couldn't take deviceConfigMutex in Config!");
+        return false;
+    }
+    DeviceConfigStore::Put const result = deviceConfigs.put(config, taken);
+    bool const logFull = result == DeviceConfigStore::Put::Full && !configsFullLogged;
+    if (logFull) configsFullLogged = true;
+    unsigned const count = deviceConfigs.count(), used = deviceConfigs.used();
+    xSemaphoreGive(deviceConfigMutex);
+    if (logFull)
+        Log.printf("Config | %.*s doesn't fit: store holds %u configs (%u/%u bytes); configs that don't fit are refused\n",
+                   (int)std::min<size_t>(id.size(), 60), id.data(), count, used, (unsigned)deviceConfigs.capacity());
+    if (taken[0]) {
+        if (freeHeap() < MQTT_MIN_FREE_MEMORY || maxAllocHeap() < MIN_MAX_ALLOC_HEAP)
+            Log.printf("Config | %s: low memory, not deleted from the broker\n", taken);
+        else
+            deleteConfig(taken);
     }
 
     switch (result) {
@@ -335,12 +338,7 @@ bool Config(std::string_view id, std::string_view json) {
         case DeviceConfigStore::Put::TooLong:
             return false;
         case DeviceConfigStore::Put::Added:
-            if (id.size() >= 4 && id.substr(0, 4) == "irk:") {
-                uint8_t irk[IrkTable<MAX_IRKS>::kKeyBytes];
-                if (!hexToKey(id.substr(4), irk))
-                    return false;
-                addIrk(irk);
-            }
+            if (isIrk) addIrk(irk);
             break;
         case DeviceConfigStore::Put::Replaced:
             break;
@@ -667,14 +665,16 @@ bool FindDeviceConfigByAlias(const std::string &alias, DeviceConfig &config) {
     return false;
 }
 
-bool DeviceConfigAt(size_t index, DeviceConfig &config) {
-    if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) == pdTRUE) {
-        bool found = deviceConfigs.at(index, config);
-        xSemaphoreGive(deviceConfigMutex);
-        return found;
+size_t CopyDeviceConfigs(uint8_t *dst, size_t dstSize, uint16_t &count) {
+    count = 0;
+    if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
+        log_e("Couldn't take deviceConfigMutex!");
+        return 0;
     }
-    log_e("Couldn't take deviceConfigMutex!");
-    return false;
+    size_t const used = deviceConfigs.copyTo(dst, dstSize);
+    if (used) count = static_cast<uint16_t>(deviceConfigs.count());
+    xSemaphoreGive(deviceConfigMutex);
+    return used;
 }
 
 }  // namespace BleFingerprintCollection

@@ -45,6 +45,16 @@ class DeviceConfigStore {
 
     DeviceConfigStore(uint8_t* buffer, size_t capacity) : buf_(buffer), cap_(capacity) {}
 
+    // A read-only view of records copied out with copyTo(), for listing them without the lock.
+    DeviceConfigStore(uint8_t* buffer, size_t used, uint16_t count) : buf_(buffer), cap_(used), used_(used), count_(count) {}
+
+    // Copies every record into dst (at least used() bytes); returns the bytes copied.
+    size_t copyTo(uint8_t* dst, size_t dstSize) const {
+        if (dstSize < used_) return 0;
+        std::memcpy(dst, buf_, used_);
+        return used_;
+    }
+
     size_t count() const { return count_; }
     size_t used() const { return used_; }
     size_t capacity() const { return cap_; }
@@ -56,17 +66,44 @@ class DeviceConfigStore {
 
     static bool fits(const Fields& f) { return !f.id.empty() && f.id.size() <= kMaxField && f.alias.size() <= kMaxField && f.name.size() <= kMaxField; }
 
-    Put put(const Fields& f) {
+    // Another id holding the same alias is replaced by this one: it's erased in the same step,
+    // and its id copied into takenId (kMaxField + 1 bytes, NUL-terminated; empty if none) for the
+    // caller to delete from the broker. Aliases stay unique, so there's at most one. The fit is
+    // checked first, counting that record's bytes as freed: Full changes nothing.
+    Put put(const Fields& f, char* takenId = nullptr) {
+        if (takenId) takenId[0] = 0;
         if (!fits(f)) return Put::TooLong;
         size_t const size = recordSize(f);
-        size_t const at = find(f.id);
+        size_t at = find(f.id);
+        if (at != npos && sizeAt(at) == size && same(at, f)) return buf_[at + 6] & kPending ? Put::Pending : Put::Unchanged;
+
+        size_t owner = npos;
+        if (!f.alias.empty())
+            for (size_t o = 0; o < used_; o += sizeAt(o))
+                if (o != at && fieldEquals(o, Field::Alias, f.alias)) {
+                    owner = o;
+                    break;
+                }
+        size_t const old = at != npos ? sizeAt(at) : 0;
+        size_t const freed = owner != npos ? sizeAt(owner) : 0;
+        if (used_ - old - freed + size > cap_) return Put::Full;
+        if (at == npos && owner == npos && count_ == UINT16_MAX) return Put::Full;
+        if (owner != npos) {
+            char id[kMaxField + 1];
+            size_t const n = copyField(owner, Field::Id, id);
+            if (takenId) {
+                std::memcpy(takenId, id, n);
+                takenId[n] = 0;
+            }
+            erase(std::string_view(id, n));
+            at = find(f.id);
+        }
+
         if (at != npos) {
-            size_t const old = sizeAt(at);
-            if (old == size && same(at, f)) return buf_[at + 6] & kPending ? Put::Pending : Put::Unchanged;
-            if (used_ - old + size > cap_) return Put::Full;
+            size_t const cur = sizeAt(at);
             // Resize in place, so the order (and /json/configs) stays as it was.
-            std::memmove(buf_ + at + size, buf_ + at + old, used_ - at - old);
-            used_ = used_ - old + size;
+            std::memmove(buf_ + at + size, buf_ + at + cur, used_ - at - cur);
+            used_ = used_ - cur + size;
             write(at, f);
             return Put::Replaced;
         }
@@ -94,19 +131,6 @@ class DeviceConfigStore {
         used_ -= size;
         --count_;
         return true;
-    }
-
-    // Removes one config other than exceptId whose alias is `alias`, and copies its id into
-    // idOut (kMaxField + 1 bytes, NUL-terminated). False when there is none.
-    bool takeAlias(std::string_view alias, std::string_view exceptId, char* idOut) {
-        if (alias.empty()) return false;
-        for (size_t at = 0; at < used_; at += sizeAt(at)) {
-            if (!fieldEquals(at, Field::Alias, alias) || fieldEquals(at, Field::Id, exceptId)) continue;
-            size_t const n = copyField(at, Field::Id, idOut);
-            idOut[n] = 0;
-            return erase(std::string_view(idOut, n));
-        }
-        return false;
     }
 
     // Out needs std::string-like id, alias, name and calRssi, allowConnect members.

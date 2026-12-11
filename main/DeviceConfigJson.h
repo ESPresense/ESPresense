@@ -26,15 +26,17 @@ inline bool parseDeviceConfig(std::string_view id, std::string_view json, Device
         return false;
 
     out = {id, {}, {}, NO_RSSI, false};
+    // Views from JsonString keep their length, so an escaped NUL (\u0000) doesn't cut them short.
     if (doc.containsKey("id")) {
-        const char* alias = doc["id"].as<const char*>();
-        if (alias && id != alias) out.alias = alias;
+        JsonString alias = doc["id"].as<JsonString>();
+        std::string_view a(alias.c_str() ? alias.c_str() : "", alias.c_str() ? alias.size() : 0);
+        if (alias.c_str() && id != a) out.alias = a;
     }
     if (doc.containsKey("rssi@1m"))
         out.calRssi = doc["rssi@1m"].as<rssi1m_t>();
     if (doc.containsKey("name")) {
-        const char* name = doc["name"].as<const char*>();
-        if (name) out.name = name;
+        JsonString name = doc["name"].as<JsonString>();
+        if (name.c_str()) out.name = std::string_view(name.c_str(), name.size());
     }
     if (doc.containsKey("connect") && doc["connect"].is<bool>())
         out.allowConnect = doc["connect"].as<bool>();

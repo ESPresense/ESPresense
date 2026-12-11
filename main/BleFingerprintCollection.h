@@ -57,8 +57,10 @@ void Release(FingerprintLease &lease);
 size_t Size(bool cleanup = true);
 bool FindDeviceConfig(const std::string &id, DeviceConfig &config);
 bool FindDeviceConfigByAlias(const std::string &alias, DeviceConfig &config);
-// The index-th stored config, for listing them; false past the end.
-bool DeviceConfigAt(size_t index, DeviceConfig &config);
+// Copies every stored config (packed, as DeviceConfigStore holds them) into dst, which takes
+// DEVICE_CONFIG_BYTES, in one step under the lock; returns the bytes copied, count set. Read it
+// back with a DeviceConfigStore(dst, used, count) view, so a listing is one consistent snapshot.
+size_t CopyDeviceConfigs(uint8_t *dst, size_t dstSize, uint16_t &count);
 
 extern TCallbackBool onSeen;
 extern TCallbackFingerprint onAdd;

@@ -103,9 +103,9 @@ void test_unchanged_replay_writes_and_allocates_nothing(void) {
 
     size_t const a = allocations;
     TEST_ASSERT_TRUE(Put::Unchanged == s.put({id, "node:5456b4", "5456b4", NO_RSSI, false}));
-    TEST_ASSERT_TRUE(Put::Unchanged == s.put({"irk:70f7ce8e814b3e629b25a94dbf6152ee", "phone:test", "Test Phone", -60, false}));
     char taken[DeviceConfigStore::kMaxField + 1];
-    TEST_ASSERT_FALSE(s.takeAlias("node:5456b4", id, taken));
+    TEST_ASSERT_TRUE(Put::Unchanged == s.put({"irk:70f7ce8e814b3e629b25a94dbf6152ee", "phone:test", "Test Phone", -60, false}, taken));
+    TEST_ASSERT_EQUAL_STRING("", taken);
     TEST_ASSERT_EQUAL_UINT(a, allocations);
     TEST_ASSERT_EQUAL_UINT(used, s.used());
     TEST_ASSERT_EQUAL_MEMORY(before, buf, sizeof(buf));
@@ -203,15 +203,80 @@ void test_alias_lookup_and_take(void) {
     TEST_ASSERT_FALSE(s.findByAlias("", c));  // an empty alias matches nothing
     TEST_ASSERT_FALSE(s.findByAlias("keys", c));
 
-    // The same phone under a new key: the old id with that alias goes.
+    // The same phone under a new key: the old id with that alias goes in the same step.
     char taken[DeviceConfigStore::kMaxField + 1];
-    TEST_ASSERT_FALSE(s.takeAlias("phone:old", "irk:11111111111111111111111111111111", taken));  // its own id stays
-    TEST_ASSERT_TRUE(s.takeAlias("phone:old", "irk:22222222222222222222222222222222", taken));
+    TEST_ASSERT_TRUE(Put::Replaced == s.put({"irk:11111111111111111111111111111111", "phone:old", "Renamed", NO_RSSI, false}, taken));
+    TEST_ASSERT_EQUAL_STRING("", taken);  // its own id isn't "another holder"
+    TEST_ASSERT_TRUE(Put::Added == s.put({"irk:22222222222222222222222222222222", "phone:old", "New", NO_RSSI, false}, taken));
     TEST_ASSERT_EQUAL_STRING("irk:11111111111111111111111111111111", taken);
     TEST_ASSERT_FALSE(s.find("irk:11111111111111111111111111111111", c));
-    TEST_ASSERT_FALSE(s.takeAlias("phone:old", "irk:22222222222222222222222222222222", taken));
-    TEST_ASSERT_FALSE(s.takeAlias("", "x", taken));
-    TEST_ASSERT_EQUAL_UINT(2, s.count());
+    TEST_ASSERT_TRUE(s.findByAlias("phone:old", c));
+    TEST_ASSERT_EQUAL_STRING("irk:22222222222222222222222222222222", c.id.c_str());
+    TEST_ASSERT_EQUAL_UINT(3, s.count());
+    // An empty alias never takes anything.
+    TEST_ASSERT_TRUE(Put::Added == s.put({"name:other", "", "", NO_RSSI, false}, taken));
+    TEST_ASSERT_EQUAL_STRING("", taken);
+}
+
+// A takeover that doesn't fit changes nothing: the old holder stays stored and isn't reported
+// for deletion from the broker.
+void test_alias_takeover_that_does_not_fit_keeps_the_old_holder(void) {
+    uint8_t buf[64];
+    DeviceConfigStore s(buf, sizeof(buf));
+    s.put({"a", "phone:x", "", NO_RSSI, false});                    // 7 + 1 + 7 = 15
+    s.put({"filler", "", "0123456789012345678901234567890", NO_RSSI, false});  // 7 + 6 + 31 = 44
+    uint8_t before[sizeof(buf)];
+    std::memcpy(before, buf, sizeof(buf));
+    char taken[DeviceConfigStore::kMaxField + 1];
+    // 7 + 1 + 7 + 10 = 25: over 64 even with the holder's 15 freed (59 - 15 + 25 = 69).
+    TEST_ASSERT_TRUE(Put::Full == s.put({"b", "phone:x", "0123456789", NO_RSSI, false}, taken));
+    TEST_ASSERT_EQUAL_STRING("", taken);
+    TEST_ASSERT_EQUAL_MEMORY(before, buf, sizeof(buf));
+    Config c;
+    TEST_ASSERT_TRUE(s.findByAlias("phone:x", c));
+    TEST_ASSERT_EQUAL_STRING("a", c.id.c_str());
+}
+
+// ...and one that fits only once the old holder's bytes are counted as freed goes through.
+void test_alias_takeover_counts_the_old_holders_bytes(void) {
+    uint8_t buf[64];
+    DeviceConfigStore s(buf, sizeof(buf));
+    s.put({"a", "phone:x", "", NO_RSSI, false});                    // 15
+    s.put({"filler", "", "0123456789012345678901234567890", NO_RSSI, false});  // 44, 59 used
+    char taken[DeviceConfigStore::kMaxField + 1];
+    // 7 + 1 + 7 + 5 = 20: 59 + 20 > 64, but 59 - 15 + 20 = 64 fits.
+    TEST_ASSERT_TRUE(Put::Added == s.put({"b", "phone:x", "01234", NO_RSSI, false}, taken));
+    TEST_ASSERT_EQUAL_STRING("a", taken);
+    TEST_ASSERT_EQUAL_UINT(64, s.used());
+    Config c;
+    TEST_ASSERT_TRUE(s.findByAlias("phone:x", c));
+    TEST_ASSERT_EQUAL_STRING("b", c.id.c_str());
+}
+
+// /json/configs reads a copy taken in one step, through a read-only view.
+void test_snapshot_copy_reads_back_the_same_list(void) {
+    uint8_t buf[256];
+    DeviceConfigStore s(buf, sizeof(buf));
+    s.put({"a", "alias:a", "A", -50, true});
+    s.put({"b", "", "B", NO_RSSI, false});
+    s.put({"c", "alias:c", "", -70, false});
+    uint8_t copy[256];
+    uint8_t tooSmall[8];
+    TEST_ASSERT_EQUAL_UINT(0, s.copyTo(tooSmall, sizeof(tooSmall)));
+    size_t const used = s.copyTo(copy, sizeof(copy));
+    TEST_ASSERT_EQUAL_UINT(s.used(), used);
+    s.erase("a");  // a later change to the store doesn't touch the copy
+    DeviceConfigStore const view(copy, used, 3);
+    Config c;
+    const char* ids[] = {"a", "b", "c"};
+    for (size_t i = 0; i < 3; i++) {
+        TEST_ASSERT_TRUE(view.at(i, c));
+        TEST_ASSERT_EQUAL_STRING(ids[i], c.id.c_str());
+    }
+    TEST_ASSERT_FALSE(view.at(3, c));
+    TEST_ASSERT_TRUE(view.find("a", c));
+    TEST_ASSERT_EQUAL_STRING("alias:a", c.alias.c_str());
+    TEST_ASSERT_TRUE(c.allowConnect);
 }
 
 // A house like the HIL one: a beacon config per node, plus phones, watches, tiles and named
@@ -302,6 +367,23 @@ void test_parse_alias_equal_to_id_is_no_alias(void) {
     // "connect" that isn't a bool is ignored, as before.
     TEST_ASSERT_TRUE(parseDeviceConfig("x", R"({"connect":"yes"})", doc, f));
     TEST_ASSERT_FALSE(f.allowConnect);
+}
+
+// An escaped NUL inside a string keeps the rest of the string.
+void test_parse_keeps_strings_with_an_escaped_nul_whole(void) {
+    DeviceConfigDoc doc;
+    Fields f;
+    TEST_ASSERT_TRUE(parseDeviceConfig("x", R"({"id":"phone:a\u0000tail","name":"A\u0000tail"})", doc, f));
+    TEST_ASSERT_EQUAL_UINT(12, f.alias.size());
+    TEST_ASSERT_EQUAL_UINT(6, f.name.size());
+    TEST_ASSERT_TRUE(f.alias == std::string_view("phone:a\0tail", 12));
+    uint8_t buf[128];
+    DeviceConfigStore s(buf, sizeof(buf));
+    s.put(f);
+    Config c;
+    TEST_ASSERT_TRUE(s.find("x", c));
+    TEST_ASSERT_EQUAL_UINT(12, c.alias.size());
+    TEST_ASSERT_EQUAL_UINT(6, c.name.size());
 }
 
 void test_parse_malformed_reads_as_far_as_it_goes(void) {
@@ -401,10 +483,14 @@ int main(int, char**) {
     RUN_TEST(test_full_refuses_without_changing_anything);
     RUN_TEST(test_too_long_and_empty_id_are_refused);
     RUN_TEST(test_alias_lookup_and_take);
+    RUN_TEST(test_alias_takeover_that_does_not_fit_keeps_the_old_holder);
+    RUN_TEST(test_alias_takeover_counts_the_old_holders_bytes);
+    RUN_TEST(test_snapshot_copy_reads_back_the_same_list);
     RUN_TEST(test_a_fifty_config_house_fits_and_replays_free);
     RUN_TEST(test_shipped_size_holds_fifty_heavier_than_measured_configs);
     RUN_TEST(test_parse_reads_the_four_keys_without_allocating);
     RUN_TEST(test_parse_alias_equal_to_id_is_no_alias);
+    RUN_TEST(test_parse_keeps_strings_with_an_escaped_nul_whole);
     RUN_TEST(test_parse_malformed_reads_as_far_as_it_goes);
     RUN_TEST(test_parse_longest_fields_fit_and_longer_are_refused);
     RUN_TEST(test_irk_table_adds_once_and_stops_when_full);
