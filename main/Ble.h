@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "host/ble_gap.h"
 #include "host/ble_hs.h"
@@ -23,7 +24,10 @@ class Advert {
     int8_t getRSSI() const { return rssi; }
     uint8_t getAdvType() const { return eventType; }
 
+    // The *View accessors point into the report's payload, so they allocate nothing and are
+    // only valid while the advert is (inside the scan callback). The std::string ones copy.
     bool haveName() const;
+    std::string_view getNameView() const;
     std::string getName() const;
     bool haveTXPower() const;
     int8_t getTXPower() const;
@@ -31,8 +35,10 @@ class Advert {
     ble_uuid_any_t getServiceUUID(size_t i) const;
     size_t getServiceDataCount() const;
     ble_uuid_any_t getServiceDataUUID(size_t i) const;
+    std::string_view getServiceDataView(size_t i) const;
     std::string getServiceData(size_t i) const;
     bool haveManufacturerData() const;
+    std::string_view getManufacturerDataView() const;
     std::string getManufacturerData() const;
     // iBeacon frame present: CRC-16 of the proximity UUID (no allocation).
     bool getIBeaconCrc(uint16_t& out) const;
@@ -57,6 +63,7 @@ void StopScan();
 bool IsScanning();
 
 std::string uuidStr(const ble_uuid_any_t& u);  // ble_uuid_to_str format (same as NimBLE-Arduino)
+const char* uuidStr(const ble_uuid_any_t& u, char (&buf)[BLE_UUID_STR_LEN]);  // same, into buf
 std::string addrStr(const ble_addr_t& a);
 inline bool uuidEq(const ble_uuid_any_t& a, const ble_uuid_any_t& b) { return ble_uuid_cmp(&a.u, &b.u) == 0; }
 inline bool addrEq(const ble_addr_t& a, const ble_addr_t& b) { return memcmp(a.val, b.val, 6) == 0; }

@@ -6,7 +6,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <string>
+#include <utility>
 
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
@@ -33,6 +35,25 @@ struct FreeDeleter {
 };
 template <typename T> using MallocPtr = std::unique_ptr<T, FreeDeleter>;
 template <typename T = char> inline MallocPtr<T> mallocArray(size_t n) { return MallocPtr<T>(static_cast<T*>(malloc(n * sizeof(T)))); }
+
+// The same for one object with a constructor and destructor: tryNew mallocs and constructs in
+// place, and MallocObject runs the destructor before FreeDeleter frees. nullptr if malloc fails;
+// anything T's own constructor allocates with plain new can still abort.
+struct DestroyFreeDeleter : FreeDeleter {
+    template <typename T> void operator()(T* p) const {
+        if (!p) return;
+        p->~T();
+        FreeDeleter::operator()(p);
+    }
+};
+template <typename T> using MallocObject = std::unique_ptr<T, DestroyFreeDeleter>;
+template <typename T, typename... Args> inline MallocObject<T> tryNew(Args&&... args) {
+    // The ESP-IDF heap only guarantees pointer alignment (4 bytes) from malloc.
+    static_assert(alignof(T) <= sizeof(void*), "use heap_caps_aligned_alloc for this type");
+    void* p = malloc(sizeof(T));
+    if (!p) return MallocObject<T>();
+    return MallocObject<T>(new (p) T(std::forward<Args>(args)...));
+}
 
 // The factory MAC's bytes 3..5 as a little-endian int, as Arduino's ESP.getEfuseMac() >> 24
 // gave on chips without 802.15.4. Topics and HA unique_ids are built from it, so it has to

@@ -3,8 +3,11 @@
 #include <ArduinoJson.h>
 #include <sys/time.h>
 
+#include <cstring>
 #include <memory>
+#include <new>
 #include <string>
+#include <string_view>
 
 #include "Ble.h"
 #include "BleSensorReading.h"
@@ -67,6 +70,36 @@
 #define ID_TYPE_KNOWN_MAC short(210)
 #define ID_TYPE_ALIAS short(250)
 
+// The longest id the advert parser can build. A legacy advert is at most 31 bytes, so its
+// longest id is "ad:" plus fourteen 16-bit service UUIDs ("0x180f" each): 87 characters. A
+// longer id (a config alias, say) is refused rather than cut, since a cut id might not be unique.
+constexpr size_t FINGERPRINT_ID_MAX = 87;
+// id and name share one fixed buffer inside the fingerprint, id first. The id always fits; a
+// name gets what is left, so a long name next to a long id is cut (a name can be, an id can't).
+constexpr size_t FINGERPRINT_TEXT_SIZE = FINGERPRINT_ID_MAX + 1;
+
+// A copy of a fingerprint's id or name, NUL-terminated, on the caller's stack: reading one
+// allocates nothing. data()/size() let ArduinoJson copy it like a std::string.
+struct FingerprintText {
+    char s[FINGERPRINT_TEXT_SIZE + 1];
+    uint8_t len = 0;
+
+    FingerprintText() { s[0] = 0; }
+    explicit FingerprintText(std::string_view v) { assign(v); }
+    void assign(std::string_view v) {
+        len = v.size() < FINGERPRINT_TEXT_SIZE ? v.size() : FINGERPRINT_TEXT_SIZE;
+        memcpy(s, v.data(), len);
+        s[len] = 0;
+    }
+    const char *c_str() const { return s; }
+    const char *data() const { return s; }
+    size_t size() const { return len; }
+    bool empty() const { return len == 0; }
+    std::string_view view() const { return {s, len}; }
+    bool operator==(std::string_view o) const { return view() == o; }
+    bool operator!=(std::string_view o) const { return view() != o; }
+};
+
 class BleFingerprint {
    public:
     BleFingerprint(const Ble::Advert *advertisedDevice);
@@ -79,13 +112,16 @@ class BleFingerprint {
     bool query();
 
     // id/name are written from the BLE host task (seen) and the MQTT task
-    // (Config) and read from the loop and httpd tasks: every access goes through fieldLock().
-    // Reading a std::string mid-assignment on another core was a LoadProhibited on the S3.
-    const std::string getId() const { FieldLock l; return id; }
+    // (Config) and read from the loop and httpd tasks: every access goes through FieldLock.
+    // Reading a std::string mid-assignment on another core was a LoadProhibited on the S3; the
+    // fixed buffer can tear the same way, so readers still copy it out under the lock.
+    FingerprintText getId() const { FieldLock l; return FingerprintText(idView()); }
 
-    const std::string getName() const { FieldLock l; return name; }
+    FingerprintText getName() const { FieldLock l; return FingerprintText(nameView()); }
 
-    void setName(const std::string &name) { FieldLock l; this->name = name; }
+    bool idEquals(std::string_view other) const { FieldLock l; return idView() == other; }
+
+    void setName(std::string_view name) { FieldLock l; storeName(name); }
 
     static void InitLocks();
     struct FieldLock {
@@ -93,11 +129,13 @@ class BleFingerprint {
         ~FieldLock() { xSemaphoreGiveRecursive(fieldMutex); }
     };
 
-    bool setId(const std::string &newId, short int newIdType, const std::string &newName = "");
+    // newId and newName must not point into this fingerprint's own text.
+    bool setId(std::string_view newId, short int newIdType, std::string_view newName = {});
 
     void setInitial(const BleFingerprint &other);
 
-    const std::string getMac() const;
+    const std::string getMac() const;  // 12 hex digits: fits std::string's inline buffer, no heap
+    void getMac(char (&out)[13]) const;
 
     const short getIdType() const { return idType; }
 
@@ -145,24 +183,42 @@ class BleFingerprint {
    private:
     static SemaphoreHandle_t fieldMutex;
 
-    bool added = false, close = false, reported = false, ignore = false, allowQuery = false, isQuerying = false, hidden = false, connectable = false, countable = false, counting = false, isNode = false, hasBcnUuid = false;
-    uint16_t bcnCrc = 0;  // CRC-16 of the locked iBeacon UUID; sits in the padding after the flags
+    // Ordered to pack: 200 bytes on the 32-bit chips with 1 byte of padding. The slab holds
+    // max_fingerprints + 1 of these from boot, so each byte here costs that many bytes of heap.
     uint64_t nextReportMs = 0;
     ble_addr_t address;
-    std::string id, name;
+    uint8_t idLen = 0, nameLen = 0;  // text[0, idLen) is the id, text[idLen, idLen + nameLen) the name
+    int8_t raw = 0;         // the advert's RSSI, as received
+    int8_t rssiOffset = 0;  // the rx_offset_rssi rssi was computed with, so rawRssi = rssi - rssiOffset
+    char text[FINGERPRINT_TEXT_SIZE];
+    bool added = false, close = false, reported = false, ignore = false, allowQuery = false, isQuerying = false, hidden = false, connectable = false, countable = false, counting = false, isNode = false, hasBcnUuid = false;
+    uint16_t bcnCrc = 0;  // CRC-16 of the locked iBeacon UUID
     short int idType = NO_ID_TYPE;
-    float rssi = NO_RSSI, rssiVar = 0;
     rssi1m_t calRssi = NO_RSSI, bcnRssi = NO_RSSI, mdRssi = NO_RSSI, asRssi = NO_RSSI;  // 1 m references
+    float rssi = NO_RSSI, rssiVar = 0;
     unsigned int qryAttempts = 0, qryDelayMillis = 0;
-    float raw = 0, dist = 0, distVar = 0, lastReported = 0;
+    float dist = 0, distVar = 0, lastReported = 0;
     unsigned long firstSeenMillis, lastSeenMillis = 0, lastQryMillis = 0;
     unsigned long seenCount = 1, lastSeenCount = 0;
     BleSensorReading sensorReading;
-    int8_t rssiOffset = 0;  // the rx_offset_rssi rssi was computed with, so rawRssi = rssi - rssiOffset
-    std::unique_ptr<AdaptivePercentileRSSI> adaptivePercentileRSSI;
+    MallocObject<AdaptivePercentileRSSI> adaptivePercentileRSSI;
     std::unique_ptr<QueryReport> queryReport = nullptr;
 
-    static bool shouldHide(const std::string &s);
+    std::string_view idView() const { return {text, idLen}; }
+    std::string_view nameView() const { return {text + idLen, nameLen}; }
+    void storeName(std::string_view name);
+    void storeId(std::string_view id);
+    // Would setId() take an id of this type? Checked before an id is built, so an advert for a
+    // fingerprint whose id is settled formats nothing.
+    bool acceptsIdType(short newIdType) const {
+        if (idType < 0 && newIdType < 0 && newIdType >= idType) return false;
+        if (idType > 0 && newIdType <= idType) return false;
+        return true;
+    }
+    bool applyId(std::string_view newId, short newIdType, std::string_view newName);
+    void setIdWithMac(const char *prefix, short newIdType);
+
+    static bool shouldHide(std::string_view s);
     uint8_t calculateTimeSlot(); // Calculate time slot (0-3) based on device ID
     void fingerprint(const Ble::Advert *advertisedDevice);
     void fingerprintServiceAdvertisements(const Ble::Advert *advertisedDevice, size_t serviceAdvCount, bool haveTxPower, int8_t txPower);

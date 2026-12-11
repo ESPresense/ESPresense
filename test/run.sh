@@ -24,6 +24,17 @@ for t in test/test_native_*/*.cpp; do
     sources+=("$OUT/AHTX0.cpp")
     flags+=(-DSENSORS -I"$(dirname "$t")/stubs")
   fi
+  if [ "$name" = test_native_fingerprint ]; then
+    # The whole advert path from its real sources, copied out of main/ so the stubs win over
+    # main/'s Settings.h and mqtt.h. Each file is its own unit, as in the firmware.
+    mkdir -p "$OUT/fingerprint"
+    for src in main/BleFingerprint.cpp main/BleFingerprintCollection.cpp main/BleAdvert.cpp \
+               components/utils/string_utils.cpp components/filtering/AdaptivePercentileRSSI.cpp; do
+      cp "$src" "$OUT/fingerprint/"
+      sources+=("$OUT/fingerprint/$(basename "$src")")
+    done
+    flags+=(-I"$(dirname "$t")/stubs" -Icomponents/utils -Icomponents/filtering)
+  fi
   g++ -std=gnu++17 -Wall -Wextra -I"$UNITY" -I"$JSON" "${flags[@]}" -Imain -I"$(dirname "$t")" "${sources[@]}" "$OUT/unity.o" "$OUT/stubs.o" -o "$OUT/$name" || { rc=1; continue; }
   "$OUT/$name" || rc=1
 done

@@ -6,6 +6,8 @@
 #include <cctype>
 #include <new>
 
+#include "DropCounter.h"
+#include "esp_heap_caps.h"
 #include "Logger.h"
 #include "Settings.h"
 #include "defaults.h"
@@ -19,52 +21,79 @@
 namespace BleFingerprintCollection {
 namespace {
 
-struct FingerprintSlot {
-    BleFingerprint *fingerprint = nullptr;
-    uint16_t refs = 0;
+enum class SlotState : uint8_t {
+    Free,
+    Live,
+    Dying,  // detached, waiting for FingerprintLock to run onDel and destroy it
 };
 
-std::vector<FingerprintSlot> fingerprints;
+constexpr uint16_t NO_SLOT = 0xffff;
+constexpr size_t NONE = static_cast<size_t>(-1);
+
+struct SlotMeta {
+    uint16_t refs = 0;
+    uint16_t nextDying = NO_SLOT;
+    SlotState state = SlotState::Free;
+};
+
+// Every fingerprint lives in one block allocated once at boot (configureSlots): slotCount
+// fingerprints, then their SlotMeta. They are constructed and destroyed in place, so adding one
+// on the advert path allocates nothing, can't fail on a full heap, and a flood rotating
+// addresses no longer leaves fingerprint-sized holes all over it.
+BleFingerprint *slab = nullptr;
+SlotMeta *meta = nullptr;
+size_t slotCount = 0;
+size_t liveCap = 0;         // most fingerprints alive at once: max_fingerprints, unless that didn't fit
+size_t requestedCap = 0;    // the max_fingerprints the slab was sized for
 size_t activeFingerprints = 0;
 
-// Fingerprints detached from their slot, owned here until FingerprintLock's
-// destructor notifies and frees them outside the mutex.
-std::vector<BleFingerprint *> dying;
+// An evicted fingerprint keeps its slot until onDel has run outside the mutex, so the fingerprint
+// replacing it needs a slot of its own: one spare beyond max_fingerprints.
+constexpr size_t SPARE_SLOTS = 1;
+
+// Fingerprints detached from their slot, linked through SlotMeta::nextDying, until
+// FingerprintLock's destructor notifies and destroys them outside the mutex.
+uint16_t dyingHead = NO_SLOT;
+
+DropCounter noSlot("no free fingerprint slot, advert dropped");
+DropCounter tableBusy("fingerprint table busy, advert dropped");
+DropCounter configBusy("device config busy, lookup skipped");
 
 void removeSlot(size_t index, bool notify = true) {
-    auto &slot = fingerprints[index];
-    if (slot.fingerprint == nullptr || slot.refs != 0)
+    auto &m = meta[index];
+    if (m.state != SlotState::Live || m.refs != 0)
         return;
 
-    auto *doomed = slot.fingerprint;
-    slot.fingerprint = nullptr;
     if (activeFingerprints > 0)
         --activeFingerprints;
 
-    if (notify && onDel)
-        dying.push_back(doomed);
-    else
-        delete doomed;
+    if (notify && onDel) {
+        m.state = SlotState::Dying;
+        m.nextDying = dyingHead;
+        dyingHead = static_cast<uint16_t>(index);
+    } else {
+        slab[index].~BleFingerprint();
+        m.state = SlotState::Free;
+    }
 }
 
 size_t findEmptySlot() {
-    for (size_t i = 0; i < fingerprints.size(); ++i)
-        if (fingerprints[i].fingerprint == nullptr)
+    for (size_t i = 0; i < slotCount; ++i)
+        if (meta[i].state == SlotState::Free)
             return i;
-    return static_cast<size_t>(-1);
+    return NONE;
 }
 
 size_t findEvictionSlot() {
-    size_t candidate = static_cast<size_t>(-1);
+    size_t candidate = NONE;
     unsigned long oldestAge = 0;
 
-    for (size_t i = 0; i < fingerprints.size(); ++i) {
-        auto &slot = fingerprints[i];
-        if (slot.fingerprint == nullptr || slot.refs != 0)
+    for (size_t i = 0; i < slotCount; ++i) {
+        if (meta[i].state != SlotState::Live || meta[i].refs != 0)
             continue;
 
-        auto age = slot.fingerprint->getMsSinceLastSeen();
-        if (candidate == static_cast<size_t>(-1) || age > oldestAge) {
+        auto age = slab[i].getMsSinceLastSeen();
+        if (candidate == NONE || age > oldestAge) {
             candidate = i;
             oldestAge = age;
         }
@@ -75,35 +104,70 @@ size_t findEvictionSlot() {
 
 size_t findAvailableSlot() {
     auto empty = findEmptySlot();
-    if (empty != static_cast<size_t>(-1))
+    // None Free only while another task is mid-onDel on its last dying entry and the spare is
+    // taken: whoever takes the mutex drains the rest of the dying list in its FingerprintLock
+    // destructor, so this is momentary. Dropped and counted by the caller.
+    if (empty == NONE)
+        return NONE;
+
+    if (activeFingerprints < liveCap)
         return empty;
 
     auto eviction = findEvictionSlot();
-    if (eviction == static_cast<size_t>(-1))
-        return eviction;
+    if (eviction == NONE)
+        return NONE;
 
     removeSlot(eviction);
-    return eviction;
+    return empty;
 }
 
 void configureSlots(size_t capacity) {
-    if (!fingerprints.empty() && fingerprints.size() != capacity) {
-        log_w("Ignoring runtime max_fingerprints change from %u to %u; restart required",
-              static_cast<unsigned>(fingerprints.size()), static_cast<unsigned>(capacity));
+    if (slab != nullptr) {
+        if (capacity != requestedCap)
+            log_w("Ignoring runtime max_fingerprints change from %u to %u; restart required",
+                  static_cast<unsigned>(requestedCap), static_cast<unsigned>(capacity));
         return;
     }
 
-    if (fingerprints.empty())
-        fingerprints.resize(capacity);
+    requestedCap = capacity;
+    if (capacity > NO_SLOT - SPARE_SLOTS) capacity = NO_SLOT - SPARE_SLOTS;  // slot numbers are uint16_t
+
+    // Halve until it fits (down to the setting's minimum of 16), so a max_fingerprints too big
+    // for this chip says so here at boot instead of running out of heap in the small hours.
+    for (size_t cap = capacity;; cap = cap / 2 < 16 ? 16 : cap / 2) {
+        const size_t slots = cap + SPARE_SLOTS;
+        const size_t bytes = slots * (sizeof(BleFingerprint) + sizeof(SlotMeta));
+        // Not operator new(nothrow): with exceptions off that aborts instead of returning null.
+        void *block = heap_caps_aligned_alloc(alignof(BleFingerprint), bytes, MALLOC_CAP_8BIT);
+        if (block != nullptr) {
+            slab = static_cast<BleFingerprint *>(block);
+            meta = reinterpret_cast<SlotMeta *>(static_cast<uint8_t *>(block) + slots * sizeof(BleFingerprint));
+            for (size_t i = 0; i < slots; ++i)
+                new (&meta[i]) SlotMeta();
+            slotCount = slots;
+            liveCap = cap;
+            maxFingerprints = static_cast<int>(cap);
+            Log.printf("Fingerprints | %u slots x %u bytes = %u bytes, allocated once\n", static_cast<unsigned>(slots),
+                       static_cast<unsigned>(sizeof(BleFingerprint) + sizeof(SlotMeta)), static_cast<unsigned>(bytes));
+            if (cap < requestedCap)
+                Log.printf("Fingerprints | max_fingerprints=%u didn't fit, tracking at most %u\n", static_cast<unsigned>(requestedCap),
+                           static_cast<unsigned>(cap));
+            return;
+        }
+        Log.printf("Fingerprints | can't reserve %u bytes for %u fingerprints (largest free block %u bytes)\n",
+                   static_cast<unsigned>(bytes), static_cast<unsigned>(cap), static_cast<unsigned>(maxAllocHeap()));
+        if (cap <= 16) break;
+    }
+    Log.printf("Fingerprints | no storage reserved, every advert will be dropped\n");
 }
 
 FingerprintLease acquireSlot(size_t index) {
-    auto &slot = fingerprints[index];
-    if (slot.fingerprint == nullptr)
+    auto &m = meta[index];
+    if (m.state != SlotState::Live)
         return {};
 
-    ++slot.refs;
-    return {slot.fingerprint, index};
+    ++m.refs;
+    return {&slab[index], index};
 }
 
 // One fingerprint per MAC, except that an iBeacon advert only matches a fingerprint whose locked
@@ -114,18 +178,21 @@ FingerprintLease findByAddress(const Ble::Advert *advertisedDevice) {
     const auto &mac = advertisedDevice->getAddress();
     IBeaconPick pick{false, 0};
     pick.isBeacon = advertisedDevice->getIBeaconCrc(pick.crc);
-    for (size_t i = fingerprints.size(); i-- > 0;) {
-        auto *f = fingerprints[i].fingerprint;
-        if (f == nullptr || !Ble::addrEq(f->getAddress(), mac)) continue;
+    for (size_t i = slotCount; i-- > 0;) {
+        if (meta[i].state != SlotState::Live) continue;
+        auto *f = &slab[i];
+        if (!Ble::addrEq(f->getAddress(), mac)) continue;
         if (pick.consider(i, f->hasIBeacon(), f->iBeaconCrc())) break;
     }
     return pick.result() == IBeaconPick::none ? FingerprintLease{} : acquireSlot(pick.result());
 }
 
-BleFingerprint *findById(const std::string &id) {
-    for (auto &slot : fingerprints)
-        if (slot.fingerprint != nullptr && slot.fingerprint->getId() == id)
-            return slot.fingerprint;
+// Compares in place under one FieldLock: no id is copied, so a lookup allocates nothing.
+BleFingerprint *findById(std::string_view id) {
+    BleFingerprint::FieldLock lock;
+    for (size_t i = 0; i < slotCount; ++i)
+        if (meta[i].state == SlotState::Live && slab[i].idEquals(id))
+            return &slab[i];
     return nullptr;
 }
 
@@ -182,14 +249,22 @@ struct FingerprintLock {
     ~FingerprintLock() {
         if (!ok) return;
 
-        std::vector<BleFingerprint *> doomed;
-        doomed.swap(dying);  // hand off while we still hold the lock
-        xSemaphoreGive(fingerprintMutex);
+        // Unlink one dying fingerprint under the lock, notify and destroy it outside, then free
+        // its slot under the lock again. A Dying slot is invisible to every lookup meanwhile.
+        while (dyingHead != NO_SLOT) {
+            const size_t i = dyingHead;
+            dyingHead = meta[i].nextDying;
+            meta[i].nextDying = NO_SLOT;
+            xSemaphoreGive(fingerprintMutex);
 
-        for (auto *f : doomed) {
+            auto *f = &slab[i];
             if (onDel) onDel(f);
-            delete f;
+            f->~BleFingerprint();
+
+            xSemaphoreTake(fingerprintMutex, portMAX_DELAY);
+            meta[i].state = SlotState::Free;
         }
+        xSemaphoreGive(fingerprintMutex);
     }
 
     FingerprintLock(const FingerprintLock &) = delete;
@@ -318,6 +393,12 @@ bool Config(std::string &id, std::string &json) {
         auto alias = doc["id"].as<std::string>();
         if (alias != id) config.alias = alias;
     }
+    if (config.alias.size() > FINGERPRINT_ID_MAX) {
+        // A fingerprint's id is a fixed buffer, and a cut alias might collide with another. Drop
+        // only the alias: the name, rssi@1m, connect flag and IRK still apply.
+        Log.printf("Config | alias for %s is over %u characters, ignored\n", id.c_str(), static_cast<unsigned>(FINGERPRINT_ID_MAX));
+        config.alias.clear();
+    }
     if (doc.containsKey("rssi@1m"))
         config.calRssi = doc["rssi@1m"].as<rssi1m_t>();
     if (doc.containsKey("name"))
@@ -343,13 +424,12 @@ bool Config(std::string &id, std::string &json) {
         log_e("Couldn't take fingerprintMutex in Config!");
         return false;
     }
-    for (auto &slot : fingerprints) {
-        if (slot.fingerprint == nullptr)
+    for (size_t i = 0; i < slotCount; ++i) {
+        if (meta[i].state != SlotState::Live)
             continue;
 
-        auto *fingerprint = slot.fingerprint;
-        auto it_id = fingerprint->getId();
-        if (it_id == id || it_id == config.alias) {
+        auto *fingerprint = &slab[i];
+        if (fingerprint->idEquals(id) || fingerprint->idEquals(config.alias)) {
             fingerprint->setName(config.name);
             fingerprint->setId(config.alias.length() > 0 ? config.alias : config.id, ID_TYPE_ALIAS, config.name);
             if (config.calRssi != NO_RSSI)
@@ -389,8 +469,10 @@ void ConnectToWifi(bool updating) {
     forgetMs = Settings::integer("forget_ms", 0, 3000000, DEFAULT_FORGET_MS, "Forget beacon if not seen for (in milliseconds)");
     txRefRssi = clampRssi(Settings::integer("tx_ref_rssi", -100, 0, DEFAULT_TX_REF_RSSI, "Rssi expected from this tx power at 1m (used for node iBeacon)"), -100, 0);
     maxDivisor = Settings::integer("max_divisor", 2, 10, DEFAULT_MAX_DIVISOR, "Max divisor for reporting interval");
-    if (!updating)
+    if (!updating) {
+        FingerprintLock lock(portMAX_DELAY);  // publishes the slab to the BLE task
         configureSlots(maxFingerprints);
+    }
 
     size_t start = 0;
     while (start < static_cast<size_t>(knownIrks.length())) {
@@ -506,14 +588,13 @@ void CleanupOldFingerprints() {
     if (now - lastCleanup < 5000) return;
     lastCleanup = now;
     bool any = false;
-    for (size_t i = 0; i < fingerprints.size(); ++i) {
-        auto &slot = fingerprints[i];
-        if (slot.fingerprint == nullptr)
+    for (size_t i = 0; i < slotCount; ++i) {
+        if (meta[i].state != SlotState::Live)
             continue;
 
         // A leased fingerprint still counts as present; removeSlot() won't touch it
         // and it gets reaped on a later pass once the reader releases.
-        if (slot.refs != 0 || slot.fingerprint->getMsSinceLastSeen() <= forgetMs)
+        if (meta[i].refs != 0 || slab[i].getMsSinceLastSeen() <= forgetMs)
             any = true;
         else
             removeSlot(i);
@@ -546,26 +627,27 @@ FingerprintLease getFingerprintInternal(const Ble::Advert *advertisedDevice) {
     CleanupOldFingerprints();
 
     auto slotIndex = findAvailableSlot();
-    if (slotIndex == static_cast<size_t>(-1)) {
-        log_w("Dropping BLE fingerprint; max_fingerprints=%d is exhausted", maxFingerprints);
+    if (slotIndex == NONE) {
+        noSlot.hit();
         return {};
     }
 
-    auto *created = new (std::nothrow) BleFingerprint(advertisedDevice);
-    if (created == nullptr) {
-        log_e("Failed to allocate fingerprint");
-        return {};
+    // Built in place in the boot-time slab; the constructor allocates nothing. The slot is still
+    // Free, so findById() below doesn't find the new fingerprint itself.
+    auto *created = new (&slab[slotIndex]) BleFingerprint(advertisedDevice);
+
+    {
+        const auto createdId = created->getId();
+        if (auto *found = findById(createdId.view())) {
+            created->setInitial(*found);
+            if (found->getIdType() > ID_TYPE_UNIQUE)
+                found->expire();
+        }
     }
 
-    if (auto *found = findById(created->getId())) {
-        created->setInitial(*found);
-        if (found->getIdType() > ID_TYPE_UNIQUE)
-            found->expire();
-    }
-
-    auto &slot = fingerprints[slotIndex];
-    slot.fingerprint = created;
-    slot.refs = 1;
+    auto &m = meta[slotIndex];
+    m.state = SlotState::Live;
+    m.refs = 1;
     ++activeFingerprints;
     return {created, slotIndex};
 }
@@ -573,7 +655,7 @@ FingerprintLease getFingerprintInternal(const Ble::Advert *advertisedDevice) {
 FingerprintLease GetFingerprint(const Ble::Advert *advertisedDevice) {
     FingerprintLock lock;
     if (!lock) {
-        log_e("Couldn't take semaphore!");
+        tableBusy.hit();  // not log_e: the esp_log TCP mirror allocates a line buffer
         return {};
     }
     return getFingerprintInternal(advertisedDevice);
@@ -587,7 +669,7 @@ FingerprintLease AcquireNext(size_t &cursor, bool cleanup) {
     }
     if (cleanup) CleanupOldFingerprints();
 
-    while (cursor < fingerprints.size())
+    while (cursor < slotCount)
         if (auto lease = acquireSlot(cursor++))
             return lease;
 
@@ -604,10 +686,10 @@ void Release(FingerprintLease &lease) {
     // Nothing holding fingerprintMutex blocks on I/O or on a lease, so this can't deadlock.
     FingerprintLock lock(portMAX_DELAY);
 
-    if (lease.slot < fingerprints.size()) {
-        auto &slot = fingerprints[lease.slot];
-        if (slot.fingerprint == lease.fingerprint && slot.refs > 0)
-            --slot.refs;
+    if (lease.slot < slotCount) {
+        auto &m = meta[lease.slot];
+        if (m.state == SlotState::Live && &slab[lease.slot] == lease.fingerprint && m.refs > 0)
+            --m.refs;
     }
 
     lease = {};
@@ -636,6 +718,48 @@ bool FindDeviceConfig(const std::string &id, DeviceConfig &config) {
     }
     log_e("Couldn't take deviceConfigMutex!");
     return false;
+}
+
+bool LookupDeviceConfig(std::string_view id, DeviceConfigHit &hit) {
+    if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
+        configBusy.hit();
+        return false;
+    }
+    bool found = false;
+    for (const auto &dc : deviceConfigs) {
+        if (std::string_view(dc.id) != id) continue;
+        hit.calRssi = dc.calRssi;
+        hit.aliasLen = dc.alias.size() <= sizeof(hit.alias) ? dc.alias.size() : 0;  // Config() drops longer
+        memcpy(hit.alias, dc.alias.data(), hit.aliasLen);
+        hit.nameLen = dc.name.size() < sizeof(hit.name) ? dc.name.size() : sizeof(hit.name);
+        memcpy(hit.name, dc.name.data(), hit.nameLen);
+        found = true;
+        break;
+    }
+    xSemaphoreGive(deviceConfigMutex);
+    return found;
+}
+
+bool LookupAllowConnect(std::string_view id, bool &allowConnect) {
+    if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
+        configBusy.hit();
+        return false;
+    }
+    const DeviceConfig *match = nullptr;
+    for (const auto &dc : deviceConfigs)
+        if (std::string_view(dc.id) == id) {
+            match = &dc;
+            break;
+        }
+    if (match == nullptr)
+        for (const auto &dc : deviceConfigs)
+            if (std::string_view(dc.alias) == id) {
+                match = &dc;
+                break;
+            }
+    if (match != nullptr) allowConnect = match->allowConnect;
+    xSemaphoreGive(deviceConfigMutex);
+    return match != nullptr;
 }
 
 bool FindDeviceConfigByAlias(const std::string &alias, DeviceConfig &config) {
