@@ -19,7 +19,10 @@
 // The statistical comparisons replay ~1M adverts; test/run.sh builds without optimisation.
 #pragma GCC optimize("O2")
 // Count every heap allocation in the process at malloc, which operator new (plain and nothrow) also
-// goes through, and optionally make it fail, so a test can show the filter never asks.
+// goes through, and optionally make it fail, so a test can show the filter never asks. This
+// interposes on glibc's internal entry points; elsewhere (macOS) the two allocator tests are skipped.
+#if defined(__GLIBC__)
+#define ALLOCATOR_HOOKS 1
 extern "C" void *__libc_malloc(size_t);
 extern "C" void *__libc_calloc(size_t, size_t);
 extern "C" void *__libc_realloc(void *, size_t);
@@ -39,6 +42,11 @@ extern "C" void *realloc(void *p, size_t n) noexcept {
     return heapFull ? nullptr : __libc_realloc(p, n);
 }
 extern "C" void free(void *p) noexcept { __libc_free(p); }
+#else
+#define ALLOCATOR_HOOKS 0
+static size_t allocations = 0;
+static bool heapFull = false;
+#endif
 
 struct AdaptivePercentileRSSITest {
     static uint8_t count(const AdaptivePercentileRSSI &w) { return w.count; }
@@ -49,6 +57,7 @@ struct AdaptivePercentileRSSITest {
         for (int i = 1; i < w.count; i++) g = std::max<uint32_t>(g, w.samples[i].t - w.samples[i - 1].t);
         return g;
     }
+    static float motion(const AdaptivePercentileRSSI &w) { return w.motion / 65535.0f; }
     static uint32_t oldestCount(const AdaptivePercentileRSSI &w) { return w.samples[0].n; }
     static uint32_t countAt(const AdaptivePercentileRSSI &w, uint8_t i) { return w.samples[i].n; }
     static uint32_t adverts(const AdaptivePercentileRSSI &w) {
@@ -90,6 +99,7 @@ static void filter_is_a_compile_time_constant_size() {
 }
 
 static void per_advert_path_never_allocates() {
+    if (!ALLOCATOR_HOOKS) TEST_IGNORE_MESSAGE("allocation counting needs glibc");
     size_t start = allocations;
     AdaptivePercentileRSSI *w = new AdaptivePercentileRSSI(15000);  // the one allocation, as in seen()
     TEST_ASSERT_EQUAL_UINT32(1, allocations - start);                // (and the counter sees new)
@@ -110,6 +120,7 @@ static void per_advert_path_never_allocates() {
 }
 
 static void filter_never_touches_the_allocator() {
+    if (!ALLOCATOR_HOOKS) TEST_IGNORE_MESSAGE("failing malloc needs glibc");
     // On the device new(std::nothrow) aborts rather than returning null (exceptions are off), so the
     // caller allocates the filter with malloc and must be the only allocation. With every allocation
     // failing, a filter can still be created, copied as setInitial() does, assigned and fed.
@@ -286,12 +297,36 @@ static void window_is_capped_at_what_16_bit_offsets_hold() {
     AdaptivePercentileRSSI w(1000000);
     for (uint64_t ms = 0; ms <= 200000; ms += 2500) { at(ms); w.addMeasurement(-70); }
     TEST_ASSERT_TRUE(T::ageOfOldest(w, 200000) <= AdaptivePercentileRSSI::MAX_WINDOW_MS);
+    // Clamped to exactly 65535 ms: a sample that old survives, one 1 ms older is gone.
+    AdaptivePercentileRSSI c(1000000);
+    at(1000); c.addMeasurement(-90);
+    at(30000); c.addMeasurement(-70);
+    at(1000 + 65535); c.addMeasurement(-70);
+    TEST_ASSERT_EQUAL_UINT16(3, c.getReadingCount());
+    at(1000 + 65536); c.addMeasurement(-70);
+    TEST_ASSERT_EQUAL_UINT16(3, c.getReadingCount());
+    TEST_ASSERT_EQUAL_UINT32(65536 - 29000, T::ageOfOldest(c, 1000 + 65536));
     at(0);
 }
 
-// Same seeded advert stream through the old and the new window; prints the comparison that goes in
-// the PR and bounds it. Stationary -75 dBm with ~4 dB noise and a 15 dB fade on 2% of adverts,
-// then a 10 dB step at 5 min.
+static void motion_weight_releases_at_fast_rates() {
+    // A step, then a long quiet spell: the weight must keep decaying even when one update's decay
+    // is far below the 1/65535 step it is stored in (60 s window, 20 and 40 ms adverts).
+    for (uint32_t periodMs : {20u, 40u}) {
+        AdaptivePercentileRSSI w(60000);
+        uint64_t ms = 0;
+        for (; ms < 120000; ms += periodMs) { at(ms); w.addMeasurement(-70); }
+        for (; ms < 150000; ms += periodMs) { at(ms); w.addMeasurement(-80); }
+        float peak = T::motion(w);
+        for (; ms < 150000 + 900000; ms += periodMs) { at(ms); w.addMeasurement(-80); }
+        (Line() << periodMs << " ms period: motion weight " << std::setprecision(3) << peak
+                << " after the step, " << T::motion(w) << " after 15 quiet minutes").print();
+        TEST_ASSERT_TRUE(peak > 0.5f);
+        TEST_ASSERT_TRUE(T::motion(w) < 0.005f);
+    }
+    at(0);
+}
+
 // Same seeded advert stream through the old and the new filter; prints the comparison that goes in
 // the PR and bounds it. Stationary -75 dBm with ~4 dB noise and a 15 dB fade on 2% of adverts,
 // then a 10 dB step at 5 min. "est" is getFilteredRSSI(), what BleFingerprint publishes; "mean"
@@ -564,6 +599,7 @@ int main(int, char **) {
     RUN_TEST(readings_expire_by_time);
     RUN_TEST(survives_millis_wrap_and_long_runs);
     RUN_TEST(window_is_capped_at_what_16_bit_offsets_hold);
+    RUN_TEST(motion_weight_releases_at_fast_rates);
     RUN_TEST(output_stays_close_to_the_old_window);
     RUN_TEST(bursts_with_different_levels_are_not_biased);
     RUN_TEST(scan_channel_cycle_does_not_alias);

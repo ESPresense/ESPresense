@@ -19,11 +19,13 @@ inline float rssiToDistance(float refRSSI, float rssi, float pathLoss) {
 // neighbouring readings standing for the fewest adverts become one slot holding one of them at
 // random (weighted by how many adverts each stood for), so the window still spans timeWindowMs,
 // and every statistic weights a slot by its advert count, so the window stays an unbiased sample
-// of the adverts. Slower devices keep every reading.
+// of the adverts (its fenced mean an approximation of the one over every advert). Slower devices
+// keep every reading.
 class AdaptivePercentileRSSI {
 public:
-    // 32 holds every advert of a 2 Hz device over the default 15 s window, so those read exactly
-    // as before; on #2704's replay of 2 Hz traces, 24 (120 bytes) adds 13% stationary distance
+    // 32 holds every advert of a 2 Hz device over the default 15 s window, so those keep the same
+    // readings, and read the same, as a resizing window that kept them all (the old one started at
+    // 20 readings, so briefly dropped some at start-up); on #2704's replay of 2 Hz traces, 24 (120 bytes) adds 13% stationary distance
     // jitter and 48 gains nothing.
 #ifdef RSSI_WINDOW_CAPACITY
     static constexpr uint8_t CAPACITY = RSSI_WINDOW_CAPACITY;

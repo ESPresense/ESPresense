@@ -181,9 +181,12 @@ void AdaptivePercentileRSSI::updateEstimate(uint32_t now, uint32_t elapsed, int8
     // Keep following a moving target through brief reversals. Release back toward
     // the stationary estimate over two windows as evidence of movement subsides.
     const float releaseMs = 2.0f * timeWindowMs;
-    const float previousWeight = (motion * (1.0f / 65535)) * (releaseMs / (releaseMs + elapsed));
-    const float weight = std::max(previousWeight, std::max(fullWeight, fastWeight));
-    motion = (uint16_t)lroundf(std::min(1.0f, weight) * 65535);
+    const float held = motion * (releaseMs / (releaseMs + elapsed));  // in 1/65535 steps
+    const float evidence = std::min(1.0f, std::max(fullWeight, fastWeight));
+    const float weight = std::max(held * (1.0f / 65535), evidence);
+    // Round the held weight down: rounded to nearest, a decay smaller than half a step would
+    // round back up every update, and a fast advertiser's weight would never release.
+    motion = (uint16_t)std::max(floorf(held), (float)lroundf(evidence * 65535));
     const float estimate = baseline + weight * (fast.centre - baseline);
     estRssi = (int16_t)std::min(32767L, std::max(-32768L, lroundf(estimate * 256)));
 }
@@ -191,7 +194,9 @@ void AdaptivePercentileRSSI::updateEstimate(uint32_t now, uint32_t elapsed, int8
 // Every statistic below weights a slot by the adverts it stands for (n): each slot holds a random
 // one of its adverts, so the window is read as that value repeated n times. Unweighted, a burst
 // member that tends to stay alone (n = 1) would count as much as a merged pair. With nothing
-// thinned every n is 1 and these are the plain statistics over the readings.
+// thinned every n is 1 and these are the plain statistics over the readings. Unbiased slots do
+// not make the Tukey-fenced mean exact: a merge can move a quartile across a level boundary, so
+// for a thinned device the fenced mean is an approximation of the one over every advert.
 float AdaptivePercentileRSSI::getMedianIQR(float k) {
     return windowStats(count, k).centre;
 }
