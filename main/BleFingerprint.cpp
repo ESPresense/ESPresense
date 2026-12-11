@@ -149,9 +149,9 @@ const int BleFingerprint::get1mRssi() const {
 }
 
 void BleFingerprint::fingerprint(const Ble::Advert *advertisedDevice) {
-    FieldLock lock;  // publish the reset and decoded fields together; setId() can re-enter
-    // Telemetry belongs to this advertisement, never a previous successful decode.
-    sensorReading = BleSensorReading{};
+    FieldLock lock;  // publish the decoded fields together; setId() can re-enter
+    // sensorReading is not reset here: a device spreads its readings over several
+    // advertisements, so each field keeps its last value until a newer one arrives.
     if (advertisedDevice->haveName()) {
         const std::string name = advertisedDevice->getName();
         if (!name.empty()) setId(std::string("name:") + kebabify(name), ID_TYPE_NAME, name);
@@ -301,12 +301,12 @@ void BleFingerprint::fingerprintServiceData(const Ble::Advert *advertisedDevice,
         Log.printf("Verbose | %s | %-58s%.1fdBm SD: %s/%s\n", getMac().c_str(), getId().c_str(), rssi, Ble::uuidStr(uuid).c_str(), hexStr(strServiceData).c_str());
 #endif
         BleSensorReading reading;
-        if (uuid.u.type == BLE_UUID_TYPE_16 &&
-            parseBleSensorServiceData(uuid.u16.value, (const uint8_t *)strServiceData.data(), strServiceData.size(), reading)) {
-            applySensorReading(reading);
+        const bool decoded = uuid.u.type == BLE_UUID_TYPE_16 &&
+                             parseBleSensorServiceData(uuid.u16.value, (const uint8_t *)strServiceData.data(), strServiceData.size(), reading);
+        if (decoded) applySensorReading(reading);  // telemetry only; identity is decided below
+        if (decoded && (uuid.u16.value == 0xfcd2 || uuid.u16.value == 0x181c)) {  // plaintext BTHome
             setId("bthome:" + getMac(), ID_TYPE_BTHOME);
-        }
-        if (Ble::uuidEq(uuid, exposureUUID)) {  // found COVID-19 exposure tracker
+        } else if (Ble::uuidEq(uuid, exposureUUID)) {  // found COVID-19 exposure tracker
             bcnRssi = BleFingerprintCollection::rxRefRssi + EXPOSURE_TX;
             setId("exp:" + toStr((unsigned)strServiceData.length()), ID_TYPE_EXPOSURE);
         } else if (Ble::uuidEq(uuid, smartTagUUID)) {  // found Samsung smart tag
@@ -335,6 +335,8 @@ void BleFingerprint::fingerprintServiceData(const Ble::Advert *advertisedDevice,
                 sensorReading.battery = serviceData[9];
                 setId("miTherm:" + getMac(), ID_TYPE_MITHERM);
             }
+        } else if (decoded && Ble::uuidEq(uuid, eddystoneUUID)) {  // KKM sensor/System frame
+            setId("ksensor:" + getMac(), ID_TYPE_KSENSOR);
         } else if (Ble::uuidEq(uuid, eddystoneUUID) && strServiceData.length() > 0) {
             const auto *d = (const uint8_t *)strServiceData.data();
             if (d[0] == 0x10 && strServiceData.length() >= 2 && strServiceData.length() <= 18) {  // URL frame
@@ -375,9 +377,8 @@ void BleFingerprint::fingerprintManufactureData(const Ble::Advert *advertisedDev
         const auto *d = (const uint8_t *)strManufacturerData.data();
         std::string manuf = Sprintf("%02x%02x", d[1], d[0]);
         BleSensorReading reading;
-        if (parseBleSensorManufacturerData(d, strManufacturerData.size(), reading)) {
-            applySensorReading(reading);
-        }
+        const bool decoded = parseBleSensorManufacturerData(d, strManufacturerData.size(), reading);
+        if (decoded) applySensorReading(reading);  // telemetry only; identity is decided below
 
         if (manuf == "004c")  // Apple
         {
@@ -416,6 +417,10 @@ void BleFingerprint::fingerprintManufactureData(const Ble::Advert *advertisedDev
         {
             mdRssi = haveTxPower ? BleFingerprintCollection::rxRefRssi + txPower : NO_RSSI;
             setId("mikrotik:" + getMac(), ID_TYPE_MIKROTIK);
+        } else if (decoded && manuf == "0a53")  // KKM KSensor v2
+        {
+            mdRssi = haveTxPower ? BleFingerprintCollection::rxRefRssi + txPower : NO_RSSI;
+            setId("ksensor:" + getMac(), ID_TYPE_KSENSOR);
         } else if (manuf == "4d4b")  // iTrack
         {
             mdRssi = haveTxPower ? BleFingerprintCollection::rxRefRssi + txPower : NO_RSSI;
@@ -451,6 +456,14 @@ void BleFingerprint::applySensorReading(const BleSensorReading &reading) {
     if (reading.mv) sensorReading.mv = reading.mv;
     if (reading.battery != 0xff) sensorReading.battery = reading.battery;
     if (reading.lowBattery >= 0) sensorReading.lowBattery = reading.lowBattery;
+#if BLE_AXIS
+    if (reading.hasAcceleration) {
+        sensorReading.accelX = reading.accelX;
+        sensorReading.accelY = reading.accelY;
+        sensorReading.accelZ = reading.accelZ;
+        sensorReading.hasAcceleration = true;
+    }
+#endif
 }
 
 bool BleFingerprint::seen(const Ble::Advert *advertisedDevice) {
@@ -510,6 +523,13 @@ bool BleFingerprint::fill(JsonObject *doc) {
     if (sensorReading.lowBattery >= 0) (*doc)["lowBatt"] = sensorReading.lowBattery;
     if (isfinite(sensorReading.temp)) (*doc)["temp"] = serialized(toStr(sensorReading.temp));
     if (isfinite(sensorReading.humidity)) (*doc)["rh"] = serialized(toStr(sensorReading.humidity));
+#if BLE_AXIS
+    if (sensorReading.hasAcceleration) {
+        (*doc)["accelX"] = sensorReading.accelX;
+        (*doc)["accelY"] = sensorReading.accelY;
+        (*doc)["accelZ"] = sensorReading.accelZ;
+    }
+#endif
     return true;
 }
 

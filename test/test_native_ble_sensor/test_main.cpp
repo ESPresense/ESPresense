@@ -7,6 +7,10 @@ static void assertEmpty(const BleSensorReading& reading) {
     TEST_ASSERT_EQUAL_UINT16(0, reading.mv);
     TEST_ASSERT_EQUAL_UINT8(0xff, reading.battery);
     TEST_ASSERT_EQUAL_INT8(-1, reading.lowBattery);
+    TEST_ASSERT_FALSE(reading.hasAcceleration);
+    TEST_ASSERT_EQUAL_INT16(0, reading.accelX);
+    TEST_ASSERT_EQUAL_INT16(0, reading.accelY);
+    TEST_ASSERT_EQUAL_INT16(0, reading.accelZ);
 }
 
 void test_dispatch_and_missing_fields() {
@@ -96,9 +100,91 @@ void test_new_advertisements_do_not_reuse_previous_readings() {
     TEST_ASSERT_EQUAL_UINT8(0xff, reading.battery);
 }
 
+void test_ksensor_dispatch_preserves_eddystone_frames() {
+    BleSensorReading reading;
+    // Synthetic KSensor frame with legacy version tag: 3000 mV and 25.5 C.
+    const uint8_t sensor[] = {0x21, 0x01, 0x03, 0x0b, 0xb8, 0x19, 0x80};
+    TEST_ASSERT_TRUE(parseBleSensorServiceData(0xfeaa, sensor, sizeof sensor, reading));
+    TEST_ASSERT_EQUAL_UINT16(3000, reading.mv);
+    TEST_ASSERT_EQUAL_FLOAT(25.5f, reading.temp);
+    TEST_ASSERT_TRUE(isnan(reading.humidity));
+    TEST_ASSERT_EQUAL_UINT8(0xff, reading.battery);  // Voltage is not percentage.
+    TEST_ASSERT_FALSE(parseBleSensorServiceData(0x1234, sensor, sizeof sensor, reading));
+    assertEmpty(reading);
+
+    // Plaintext v2 uses manufacturer data, with external temperature/humidity TLVs.
+    const uint8_t v2[] = {0x53, 0x0a, 0x24, 0x42, 0x0b, 0xb8, 25, 4, 3, 0, 0xfd, 60};
+    TEST_ASSERT_TRUE(parseBleSensorManufacturerData(v2, sizeof v2, reading));
+    TEST_ASSERT_EQUAL_UINT16(3000, reading.mv);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 25.3f, reading.temp);
+    TEST_ASSERT_EQUAL_FLOAT(60, reading.humidity);
+    TEST_ASSERT_FALSE(parseBleSensorServiceData(0xfeaa, v2, sizeof v2, reading));
+    assertEmpty(reading);
+
+    // Eddystone identity/TLM stays with its existing decoder; KKM System shares FEAA.
+    const uint8_t uid[18] = {0x00};
+    const uint8_t tlm[14] = {0x20};
+    const uint8_t systemFrame[11] = {0x22};
+    const uint8_t encrypted[] = {0x06, 0x01, 0x03, 0x0b, 0xb8, 0x19, 0x80};
+    TEST_ASSERT_FALSE(parseBleSensorServiceData(0xfeaa, uid, sizeof uid, reading));
+    assertEmpty(reading);
+    TEST_ASSERT_FALSE(parseBleSensorServiceData(0xfeaa, tlm, sizeof tlm, reading));
+    assertEmpty(reading);
+    TEST_ASSERT_TRUE(parseBleSensorServiceData(0xfeaa, systemFrame, sizeof systemFrame, reading));
+    TEST_ASSERT_EQUAL_UINT8(0, reading.battery);
+    TEST_ASSERT_EQUAL_UINT16(0, reading.mv);
+    TEST_ASSERT_FALSE(reading.hasAcceleration);
+    TEST_ASSERT_FALSE(parseBleSensorServiceData(0xfeaa, encrypted, sizeof encrypted, reading));
+    assertEmpty(reading);
+}
+
+void test_ksensor_axes_and_system_percentage_dispatch() {
+    BleSensorReading reading;
+    const uint8_t axes[] = {0x21, 1, 0x0b, 0x0b, 0xb8, 0x19, 0x80, 0xff, 0x9c, 0, 0, 3, 0xe8};
+    TEST_ASSERT_TRUE(parseBleSensorServiceData(0xfeaa, axes, sizeof axes, reading));
+    TEST_ASSERT_TRUE(reading.hasAcceleration);
+    TEST_ASSERT_EQUAL_INT16(-100, reading.accelX);
+    TEST_ASSERT_EQUAL_INT16(0, reading.accelY);
+    TEST_ASSERT_EQUAL_INT16(1000, reading.accelZ);
+
+    const uint8_t systemFrame[] = {0x22, 47, 83, 1, 2, 3, 4, 5, 6, 6, 66};
+    TEST_ASSERT_TRUE(parseBleSensorServiceData(0xfeaa, systemFrame, sizeof systemFrame, reading));
+    TEST_ASSERT_EQUAL_UINT8(83, reading.battery);
+    TEST_ASSERT_EQUAL_UINT16(0, reading.mv);
+    TEST_ASSERT_TRUE(isnan(reading.temp));
+    TEST_ASSERT_FALSE(reading.hasAcceleration);
+    TEST_ASSERT_FALSE(parseBleSensorServiceData(0x1234, systemFrame, sizeof systemFrame, reading));
+    assertEmpty(reading);
+
+    const uint8_t v2Axes[] = {0x53, 0x0a, 0x24, 47, 0x0b, 0xb8, 25, 7, 4, 0xff, 0x9c, 0, 0, 3, 0xe8};
+    TEST_ASSERT_TRUE(parseBleSensorManufacturerData(v2Axes, sizeof v2Axes, reading));
+    TEST_ASSERT_TRUE(reading.hasAcceleration);
+    TEST_ASSERT_EQUAL_INT16(-100, reading.accelX);
+    TEST_ASSERT_EQUAL_INT16(0, reading.accelY);
+    TEST_ASSERT_EQUAL_INT16(1000, reading.accelZ);
+    const uint8_t voltageOnly[] = {0x21, 0, 1, 0x0b, 0xb8};
+    TEST_ASSERT_TRUE(parseBleSensorServiceData(0xfeaa, voltageOnly, sizeof voltageOnly, reading));
+    TEST_ASSERT_FALSE(reading.hasAcceleration);
+    TEST_ASSERT_EQUAL_UINT8(0xff, reading.battery);
+}
+
+void test_unsupported_battery_frames_dispatch() {
+    BleSensorReading reading;
+    // KKM's 0x2080 battery extension is not decoded.
+    const uint8_t batteryExtension[] = {83, 0, 0};
+    TEST_ASSERT_FALSE(parseBleSensorServiceData(0x2080, batteryExtension, sizeof batteryExtension, reading));
+    assertEmpty(reading);
+    const uint8_t oldSystem[] = {0x22, 47, 6, 66, 1, 2, 3, 4, 5, 6};
+    TEST_ASSERT_FALSE(parseBleSensorServiceData(0xfeaa, oldSystem, sizeof oldSystem, reading));
+    assertEmpty(reading);  // Firmware major 6 must never become a fabricated 6% battery.
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_dispatch_and_missing_fields);
+    RUN_TEST(test_ksensor_dispatch_preserves_eddystone_frames);
+    RUN_TEST(test_ksensor_axes_and_system_percentage_dispatch);
+    RUN_TEST(test_unsupported_battery_frames_dispatch);
     RUN_TEST(test_truncated_frames_never_return_partial_readings);
     RUN_TEST(test_invalid_fields_reject_entire_frame);
     RUN_TEST(test_valid_zero_readings);

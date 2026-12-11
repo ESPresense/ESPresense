@@ -14,7 +14,10 @@ rc=0
 for t in test/test_native_*/*.cpp; do
   name=$(basename "$(dirname "$t")")
   sources=("$t")
-  flags=()
+  flags=(-DBLE_AXIS=1)
+  if [ "$name" = test_native_ble_axis_disabled ]; then
+    flags=(-DBLE_AXIS=0)
+  fi
   if [ "$name" = test_native_ahtx0 ]; then
     # Compile the driver away from main/ so the host stubs take precedence for quoted includes.
     cp main/AHTX0.cpp "$OUT/AHTX0.cpp"
