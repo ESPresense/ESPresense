@@ -65,12 +65,56 @@ Pure logic, no MCU.
 | `test_native_output` | Relay power-on state, pin polarity, MQTT payload parsing |
 | `test_native_improv` | Improv Wi-Fi serial provisioning frames |
 | `test_native_ibeacon` | iBeacon parser keying a second fingerprint per UUID on one MAC (#2492) |
+| `test_native_ble_axis_disabled` | BLE_AXIS=0 removes axis storage while retaining sensor and battery parsing |
+| `test_native_ksensor` | KKM/Blue Charm KSensor voltage, temperature, humidity and signed XYZ; native System percentage, legacy versions and malformed packets |
 | `test_native_teltonika_eye` | Teltonika EYE manufacturer data (#2592) |
 | `test_native_ble_sensor` | BLE sensor parser dispatch: truncated or invalid frames give no partial reading, and nothing carries over between adverts (#2695) |
 | `test_native_bthome` | BTHome v1 and v2 object decoding; bad and encrypted frames rejected (#2695) |
 | `test_native_govee_h5105` | Govee H5105 temperature, humidity and battery from captured packets (#2695) |
 | `test_native_cse7766` | CSE7766 frame decoding (Athom plugs) |
 | `test_native_ahtx0` | AHT20 calibration status after a NACK (#2680) — the driver compiled against host stubs |
+
+### KSensor beacon check
+
+For a Blue Charm BC04P, keep the existing iBeacon slot enabled and configure an unused slot
+as KSensor with Legacy advertising and "Trigger only advertisement" disabled. Save, upload,
+and disconnect from KBeacon Pro so the beacon resumes broadcasting. Start with a one-second
+sensor interval for verification, then increase it if less frequent telemetry is sufficient.
+
+Check the receiving node's `/json/devices` or MQTT device reports for `mV`, `temp` and `rh`,
+and on a `BLE_AXIS` build `accelX`/`accelY`/`accelZ`, when present in the sensor packet. Acceleration is signed
+milligravity (mg): an axis aligned with gravity reads about 1000 mg, and zero is a valid value.
+The three axes are emitted together. Each reading keeps its last value until a newer one
+arrives or the fingerprint expires, so interleaved iBeacon or System packets do not remove
+it from reports; no freshness is implied. If axes are
+missing, check the beacon's accelerometer settings; KKM motion-trigger mode can disable XYZ broadcasting.
+
+For native battery percentage, if the beacon supports the modern System format, enable
+System in another Legacy slot, disable trigger-only advertising, then upload and disconnect. A slower interval such as 40 seconds is sufficient
+for battery reporting; allow several intervals when verifying it. Modern System packets report
+`batt` from 0 to 100. Older ten-byte System packets have no battery field; their firmware
+version is never interpreted as a percentage. The KKM battery extension (`0x2080`) is
+not decoded: its only check is one byte at or below 100, and some firmware sends it only in
+the scan response, which passive scanning never requests. Native percentage is not guaranteed
+for every beacon/firmware combination. KSensor's `mV` remains voltage and is never converted
+to a guessed percentage. The percentage is kept between packets like every other reading.
+A beacon with nothing better to go on is identified as `ksensor:<mac>`. An iBeacon
+identity, name, public MAC or configured alias takes precedence.
+
+Supported formats are plaintext legacy KSensor service data (`0xFEAA`, frame `0x21`),
+including the older version-tagged layout, plaintext KSensor v2 manufacturer data
+(company `0x0A53`, frame `0x24`) and KKM System service data (`0xFEAA`, frame `0x22`).
+Other optional measurements are validated but not published. Encrypted KSensor frames are
+unsupported. The v2 CPU-temperature header is not reported as an ambient temperature.
+Names remain separate BLE metadata; a friendly name can be assigned in ESPresense configuration.
+
+Acceleration is compiled out by default on every target: axis storage, decoding and output
+are absent while packet validation remains. Build with CMake `-DBLE_AXIS=ON` to enable it.
+The values are a snapshot from the last sensor packet, which shows orientation; they are
+not a motion measurement. The host runner tests both `BLE_AXIS=1` and `BLE_AXIS=0`.
+Enabling it adds eight bytes per fingerprint, so the default tracking limits drop to keep the
+same memory budget: ESP32 45 to 42, C3 100 to 95, C6 200 to 190, and S3 150 to 143. Explicit
+user-configured limits remain unchanged.
 
 ### RSSI and distance replay
 

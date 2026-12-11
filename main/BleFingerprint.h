@@ -30,6 +30,7 @@
 #define ID_TYPE_AD short(10)
 #define ID_TYPE_SD short(15)
 #define ID_TYPE_MD short(20)
+#define ID_TYPE_KSENSOR short(25)  // fallback for nameless KKM sensors; names, public MACs and beacon IDs win
 #define ID_TYPE_BTHOME short(25)  // fallback for nameless sensors; names and public MACs win
 #define ID_TYPE_MISC short(30)
 #define ID_TYPE_FINDMY short(32)

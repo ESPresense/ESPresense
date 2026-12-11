@@ -72,16 +72,21 @@
 #define DEFAULT_COUNT_EXIT 4.0f
 #define DEFAULT_COUNT_MS 10000
 #define DEFAULT_COUNT_IDS ""
+#ifndef BLE_AXIS
+#define BLE_AXIS 0
+#endif
+// BLE_AXIS (off by default) grows the 32-bit BleFingerprint from 168 to 176 bytes; the
+// lower caps keep each chip's fingerprint memory budget unchanged when it is enabled.
 #if defined(ESP32S3)
-#define DEFAULT_MAX_FINGERPRINTS 150
+#define DEFAULT_MAX_FINGERPRINTS (BLE_AXIS ? 143 : 150)
 #elif defined(ESP32C3)
 // C3: one core, WiFi + BLE; at 150 a busy room (kitchen plug) sat at ~25 KB free with an 8 KB
 // largest block. 100 leaves room for the web UI and OTA.
-#define DEFAULT_MAX_FINGERPRINTS 100
+#define DEFAULT_MAX_FINGERPRINTS (BLE_AXIS ? 95 : 100)
 #elif defined(ESP32C6)
-#define DEFAULT_MAX_FINGERPRINTS 200
+#define DEFAULT_MAX_FINGERPRINTS (BLE_AXIS ? 190 : 200)
 #else
-#define DEFAULT_MAX_FINGERPRINTS 45
+#define DEFAULT_MAX_FINGERPRINTS (BLE_AXIS ? 42 : 45)
 #endif
 
 // Receiver offset (rx_offset_rssi, added to every reading): 0 on every chip. A board that reads
