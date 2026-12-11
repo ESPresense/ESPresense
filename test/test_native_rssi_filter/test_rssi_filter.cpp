@@ -106,18 +106,6 @@ static void shortening_the_window_applies_on_the_next_advertisement() {
     TEST_ASSERT_EQUAL_UINT16(1, filter.getReadingCount());
 }
 
-static void short_burst_cannot_shrink_a_full_ring_below_its_live_count() {
-    AdaptivePercentileRSSI filter(15000, 128);
-    for (int i = 0; i < 128; ++i) observe(filter, i == 127 ? 3 : 0, -74);
-    // 128 samples in 3 ms × a 1024 ms window × 1.5 headroom needs ~65536 slots.
-    // Narrowing before capping used to shrink the full ring and leave its next write
-    // one past the allocation. Add again before checking to exercise that write.
-    filter.setTimeWindow(1024);
-    observe(filter, 4, -74);
-    TEST_ASSERT_EQUAL_UINT16(129, filter.getReadingCount());
-    TEST_ASSERT_EQUAL_FLOAT(-74, filter.getFilteredRSSI());
-}
-
 static void gap_discards_old_estimate_across_millis_rollover() {
     AdaptivePercentileRSSI filter;
     uint64_t ms = UINT32_MAX - 12000ULL;
@@ -157,7 +145,6 @@ int main(int, char **) {
     RUN_TEST(noisy_links_follow_a_persistent_step);
     RUN_TEST(follows_a_gradual_change);
     RUN_TEST(shortening_the_window_applies_on_the_next_advertisement);
-    RUN_TEST(short_burst_cannot_shrink_a_full_ring_below_its_live_count);
     RUN_TEST(gap_discards_old_estimate_across_millis_rollover);
     RUN_TEST(promoted_fingerprint_keeps_estimate_and_continues_independently);
     return UNITY_END();

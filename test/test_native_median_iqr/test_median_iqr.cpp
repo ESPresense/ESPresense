@@ -49,16 +49,13 @@ static void instances_do_not_share_state() {
 }
 
 static void full_buffer_fits_scratch() {
-    AdaptivePercentileRSSI a(15000, 1000);  // oversize request is capped to MAX_READINGS
-    std::vector<float> seen;
-    for (int i = 0; i < 1000; i++) {
-        float r = -60.0f - (i * 37 % 30);
-        a.addMeasurement(r);
-        seen.push_back(r);
-    }
-    seen.erase(seen.begin(), seen.end() - a.getReadingCount());
-    TEST_ASSERT_TRUE(a.getReadingCount() <= 200);
-    TEST_ASSERT_EQUAL_FLOAT(reference(seen), a.getMedianIQR());
+    // 1000 readings at once: far more than the window holds, so it thins to CAPACITY and the
+    // scratch buffer (sized CAPACITY) still holds them all.
+    AdaptivePercentileRSSI a(15000);
+    for (int i = 0; i < 1000; i++) a.addMeasurement(-60.0f - (i * 37 % 30));
+    TEST_ASSERT_EQUAL_UINT16(AdaptivePercentileRSSI::CAPACITY, a.getReadingCount());
+    float m = a.getMedianIQR();
+    TEST_ASSERT_TRUE(m <= -60.0f && m >= -89.0f);
 }
 
 static void shrinking_window_drops_old_readings() {
@@ -76,7 +73,7 @@ static void shrinking_window_drops_old_readings() {
 
 static void set_window_on_empty_buffer_is_safe() {
     // seen() applies the window before the first addMeasurement, so an empty buffer must not
-    // trip adjustBufferSize (which reads readings[tail]).
+    // trip anything that reads the oldest sample.
     AdaptivePercentileRSSI a;
     fake_now_us = 5LL * 1000000;
     a.setTimeWindow(2000);

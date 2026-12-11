@@ -57,6 +57,7 @@ Pure logic, no MCU.
 | `test_native_rssi_filter` | Stationary distance jitter, movement response, stale observations, window changes, and fingerprint copies |
 | `test_native_rssi_bias` | The filter maths behind keeping raw RSSI in the window: a constant shift moves the fenced mean and leaves the variances unchanged |
 | `test_native_median_iqr` | `getMedianIQR()` on its shared static buffer (#2309 heap churn) |
+| `test_native_rssi_window` | The fixed 32-sample RSSI window: no heap use (even with `malloc` failing), even thinning of fast advertisers across `rssi_window_ms`, advert counts that cannot saturate, the advert interval against a logged ground truth, time expiry, `millis()` wrap, and its fenced mean and published estimate against the old resizing window with #2704's estimator (vendored as `legacy_rssi_window.h`) on the same seeded adverts |
 | `test_native_close` | Close/left hysteresis (`nextClose`) on normalized RSSI |
 | `test_native_migration` | First-boot v4 → v5 settings conversion (`SettingsMigration.h`) |
 | `test_native_template` | Board template parsing (#2529) — only registered settings, validated values |
