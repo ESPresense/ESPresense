@@ -40,13 +40,12 @@ void BleFingerprint::InitLocks() {
 }
 
 BleFingerprint::BleFingerprint(const Ble::Advert *advertisedDevice) {
-    firstSeenMillis = millis();
     address = advertisedDevice->getAddress();
     raw = advertisedDevice->getRSSI();
     rssiOffset = BleFingerprintCollection::rxOffsetRssi;
     rssi = raw + rssiOffset;
     dist = rssiToDistance(get1mRssi(), rssi, BleFingerprintCollection::absorption);
-    seenCount = 1;
+    seenCount = 0;  // seen() counts this first advertisement
     queryReport = nullptr;
     fingerprintAddress();
 }
@@ -491,6 +490,7 @@ bool BleFingerprint::seen(const Ble::Advert *advertisedDevice) {
     // Raw samples against the reference shifted by the offset: the same distances as
     // normalized samples against the reference.
     distVar = adaptivePercentileRSSI->getDistanceVariance(get1mRssi() - offset, BleFingerprintCollection::absorption);
+    intervalMs = (uint32_t)lroundf(adaptivePercentileRSSI->getAverageInterval());
 
     if (!added) {
         added = true;
@@ -516,7 +516,7 @@ bool BleFingerprint::fill(JsonObject *doc) {
     if (isnormal(distVar) || distVar == 0) (*doc)["var"] = serialized(toStr(distVar));
     if (close) (*doc)["close"] = true;
 
-    (*doc)["int"] = (millis() - firstSeenMillis) / seenCount;
+    if (intervalMs) (*doc)["int"] = intervalMs;
 
     if (sensorReading.mv) (*doc)["mV"] = sensorReading.mv;
     if (sensorReading.battery != 0xFF) (*doc)["batt"] = sensorReading.battery;

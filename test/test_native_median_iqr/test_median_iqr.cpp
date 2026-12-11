@@ -97,6 +97,24 @@ static void set_window_on_empty_buffer_is_safe() {
     fake_now_us = 0;
 }
 
+// "int" in a device report: the mean gap between adverts still in the window, n readings = n-1
+// gaps, so a device that leaves and comes back ages out instead of skewing it.
+static void average_interval_over_window() {
+    AdaptivePercentileRSSI a(15000);
+    fake_now_us = 1000000;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, a.getAverageInterval());
+    a.addMeasurement(-70);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, a.getAverageInterval());  // one reading: not known yet
+    fake_now_us += 1000000;
+    a.addMeasurement(-70);
+    TEST_ASSERT_EQUAL_FLOAT(1000.0f, a.getAverageInterval());
+    for (int i = 0; i < 9; i++) { fake_now_us += 100000; a.addMeasurement(-70); }
+    TEST_ASSERT_EQUAL_FLOAT(190.0f, a.getAverageInterval());  // 1900 ms over 10 gaps
+    fake_now_us += 60000000;  // away a minute, then back at a 100 ms pace
+    for (int i = 0; i < 20; i++) { fake_now_us += 100000; a.addMeasurement(-70); }
+    TEST_ASSERT_EQUAL_FLOAT(100.0f, a.getAverageInterval());
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(matches_reference_and_rejects_outliers);
@@ -104,5 +122,6 @@ int main(int, char **) {
     RUN_TEST(full_buffer_fits_scratch);
     RUN_TEST(shrinking_window_drops_old_readings);
     RUN_TEST(set_window_on_empty_buffer_is_safe);
+    RUN_TEST(average_interval_over_window);
     return UNITY_END();
 }
