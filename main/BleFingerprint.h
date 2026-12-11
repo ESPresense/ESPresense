@@ -147,23 +147,44 @@ class BleFingerprint {
 
     bool added = false, close = false, reported = false, ignore = false, allowQuery = false, isQuerying = false, hidden = false, connectable = false, countable = false, counting = false, isNode = false, hasBcnUuid = false;
     uint16_t bcnCrc = 0;  // CRC-16 of the locked iBeacon UUID; sits in the padding after the flags
-    uint64_t nextReportMs = 0;
+    struct Sample {
+        float rssi, rssiVar, dist, distVar;
+        BleSensorReading sensorReading;
+        rssi1m_t reference;
+        int8_t rssiOffset;
+        bool close;
+    };
+    Sample sample() const;
+    bool fillSample(JsonObject *doc, const Sample &value);
+    void advanceSchedule(int64_t now, uint32_t clockGeneration);
+    // Only fingerprints with a live RSSI window need to own a pending report.
+    struct ReportFilter : AdaptivePercentileRSSI {
+        using AdaptivePercentileRSSI::AdaptivePercentileRSSI;
+        explicit ReportFilter(const AdaptivePercentileRSSI &history) : AdaptivePercentileRSSI(history) {}
+        Sample pendingSample{};
+        uint32_t generation = 0;
+        int64_t cursorMs = 0, capturedMs = -1;
+        int period = -1;
+        uint8_t divisions = 0;
+        bool pending = false, pendingIsLatest = false, pendingRegular = false;
+    };
+    uint8_t slot = 0;
+    int8_t raw = 0;
     ble_addr_t address;
+    int8_t rssiOffset = 0;  // the rx_offset_rssi rssi was computed with, so rawRssi = rssi - rssiOffset
     std::string id, name;
     short int idType = NO_ID_TYPE;
     float rssi = NO_RSSI, rssiVar = 0;
     rssi1m_t calRssi = NO_RSSI, bcnRssi = NO_RSSI, mdRssi = NO_RSSI, asRssi = NO_RSSI;  // 1 m references
     unsigned int qryAttempts = 0, qryDelayMillis = 0;
-    float raw = 0, dist = 0, distVar = 0, lastReported = 0;
+    float dist = 0, distVar = 0, lastReported = 0;
     unsigned long firstSeenMillis, lastSeenMillis = 0, lastQryMillis = 0;
     unsigned long seenCount = 1, lastSeenCount = 0;
     BleSensorReading sensorReading;
-    int8_t rssiOffset = 0;  // the rx_offset_rssi rssi was computed with, so rawRssi = rssi - rssiOffset
-    std::unique_ptr<AdaptivePercentileRSSI> adaptivePercentileRSSI;
+    std::unique_ptr<ReportFilter> adaptivePercentileRSSI;
     std::unique_ptr<QueryReport> queryReport = nullptr;
 
     static bool shouldHide(const std::string &s);
-    uint8_t calculateTimeSlot(); // Calculate time slot (0-3) based on device ID
     void fingerprint(const Ble::Advert *advertisedDevice);
     void fingerprintServiceAdvertisements(const Ble::Advert *advertisedDevice, size_t serviceAdvCount, bool haveTxPower, int8_t txPower);
     void fingerprintServiceData(const Ble::Advert *advertisedDevice, size_t serviceDataCount, bool haveTxPower, int8_t txPower);

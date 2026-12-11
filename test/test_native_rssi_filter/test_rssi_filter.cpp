@@ -118,6 +118,22 @@ static void short_burst_cannot_shrink_a_full_ring_below_its_live_count() {
     TEST_ASSERT_EQUAL_FLOAT(-74, filter.getFilteredRSSI());
 }
 
+static void compact_window_preserves_ages_across_timestamp_wraps() {
+    AdaptivePercentileRSSI filter(60000);
+    observe(filter, 65530, -128);
+    observe(filter, 65540, 0);
+    observe(filter, 125530, -64);
+    TEST_ASSERT_EQUAL_UINT16(3, filter.getReadingCount());
+    TEST_ASSERT_EQUAL_FLOAT(30000, filter.getAverageInterval());
+
+    observe(filter, 125531, -64);
+    TEST_ASSERT_EQUAL_UINT16(3, filter.getReadingCount());
+    // Same low timestamp as the last sample after a complete 16-bit cycle.
+    observe(filter, 125531 + 65536, -45);
+    TEST_ASSERT_EQUAL_UINT16(1, filter.getReadingCount());
+    TEST_ASSERT_EQUAL_FLOAT(-45, filter.getFilteredRSSI());
+}
+
 static void gap_discards_old_estimate_across_millis_rollover() {
     AdaptivePercentileRSSI filter;
     uint64_t ms = UINT32_MAX - 12000ULL;
@@ -158,6 +174,7 @@ int main(int, char **) {
     RUN_TEST(follows_a_gradual_change);
     RUN_TEST(shortening_the_window_applies_on_the_next_advertisement);
     RUN_TEST(short_burst_cannot_shrink_a_full_ring_below_its_live_count);
+    RUN_TEST(compact_window_preserves_ages_across_timestamp_wraps);
     RUN_TEST(gap_discards_old_estimate_across_millis_rollover);
     RUN_TEST(promoted_fingerprint_keeps_estimate_and_continues_independently);
     return UNITY_END();
