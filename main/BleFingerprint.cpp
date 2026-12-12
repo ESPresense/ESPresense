@@ -476,7 +476,7 @@ bool BleFingerprint::seen(const Ble::Advert *advertisedDevice) {
     if (!adaptivePercentileRSSI)
         adaptivePercentileRSSI = std::unique_ptr<AdaptivePercentileRSSI>(
             new AdaptivePercentileRSSI((uint32_t)BleFingerprintCollection::rssiWindowMs));
-    // Applied here, not from the MQTT task: a resize there would free the buffer under this task.
+    // Applied here, not from the MQTT task: expiring readings there would race this task.
     adaptivePercentileRSSI->setTimeWindow((uint32_t)BleFingerprintCollection::rssiWindowMs);
     // The window holds raw RSSI and the current receiver offset is added on the way out, so
     // changing rx_offset_rssi moves the whole window at once instead of mixing two calibrations
