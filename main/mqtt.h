@@ -41,7 +41,7 @@ bool sendTeleSensorDiscovery(const std::string& name, const std::string& entityC
 bool sendBinarySensorDiscovery(const std::string& name, const std::string& entityCategory, const std::string& devClass = DEVICE_CLASS_NONE);
 // slug is the state topic (~/<slug>) and unique id suffix; name is only the display name.
 bool sendBinarySensorDiscovery(const std::string& slug, const std::string& name, const std::string& entityCategory, const std::string& devClass);
-bool sendSensorDiscovery(const std::string& name, const std::string& entityCategory, const std::string& devClass = DEVICE_CLASS_NONE, const std::string& units = "", bool frcUpdate = false);
+bool sendSensorDiscovery(const std::string& name, const std::string& entityCategory, const std::string& devClass = DEVICE_CLASS_NONE, const std::string& units = "", bool frcUpdate = false, const std::string& sensorAvailability = "");
 
 bool sendButtonDiscovery(const std::string& name, const std::string& entityCategory);
 bool sendSwitchDiscovery(const std::string& name, const std::string& entityCategory);

@@ -2,6 +2,7 @@
 
 #include "QMP6988.h"
 #include "QMP6988Math.h"
+#include "QMP6988MqttState.h"
 #include "I2C.h"
 #include "Settings.h"
 #include "defaults.h"
@@ -48,6 +49,22 @@ namespace QMP6988
         unsigned long lastPoll = 0;
 
         QMP6988Math::Calibration calibration{};
+        MqttState mqttState;
+        unsigned long lastClearAttempt = 0;
+        bool clearAttempted = false;
+        bool wasConnected = false;
+        bool busUnavailable = false;
+
+        bool publish(const char* suffix, const char* value)
+        {
+            return pub((roomsTopic + "/" + suffix).c_str(), 0, true, value);
+        }
+
+        void measurementFailed()
+        {
+            mqttState.invalidate();
+            clearAttempted = false;
+        }
     }
 
     void ConnectToWifi(bool updating)
@@ -130,9 +147,36 @@ namespace QMP6988
 
     void Loop()
     {
-        if (!initialized || !I2C::started(bus)) return;
+        // An unconfigured node must not clear another node's room topics.
+        if (configuredBus < 1) return;
+
+        const bool connected = Mqtt::connected();
+        mqttState.connection(connected);
+        if (connected != wasConnected) {
+            wasConnected = connected;
+            clearAttempted = false;
+            measurementPending = false;
+            firstMeasurement = true;
+        }
+        if (!connected) return;
 
         const unsigned long now = millis();
+        if (clearAttempted && now - lastClearAttempt < 1000) return;
+        lastClearAttempt = now;
+        clearAttempted = !mqttState.clearRetained(publish);
+        if (clearAttempted) return;
+
+        if (!initialized) return;
+        if (!I2C::started(bus)) {
+            if (!busUnavailable) measurementFailed();
+            busUnavailable = true;
+            return;
+        }
+        if (busUnavailable) {
+            busUnavailable = false;
+            measurementPending = false;
+            firstMeasurement = true;
+        }
 
         if (!measurementPending) {
             if (!firstMeasurement
@@ -144,6 +188,7 @@ namespace QMP6988
 
             if (!I2C::writeReg(
                     bus, address, REG_CONTROL, CONTROL_FORCED)) {
+                measurementFailed();
                 Log.println("[QMP6988] Measurement start failed");
                 return;
             }
@@ -167,6 +212,7 @@ namespace QMP6988
 
         if (!I2C::readReg8(bus, address, REG_STATUS, status)) {
             measurementPending = false;
+            measurementFailed();
             Log.println("[QMP6988] Status read failed");
             return;
         }
@@ -174,6 +220,7 @@ namespace QMP6988
         if (status & STATUS_MEASURING) {
             if (now - measurementStarted >= MEASUREMENT_TIMEOUT) {
                 measurementPending = false;
+                measurementFailed();
                 Log.println("[QMP6988] Measurement timeout");
             }
 
@@ -188,32 +235,34 @@ namespace QMP6988
         if (!I2C::readReg(
                 bus, address, REG_DATA, data, sizeof(data))
             || !QMP6988Math::decodeMeasurement(data, calibration, reading)) {
+            measurementFailed();
             Log.println("[QMP6988] Invalid measurement");
             return;
         }
 
         if (!QMP6988Math::isPlausible(reading)) {
+            measurementFailed();
             Log.println("[QMP6988] Measurement outside plausible range");
             return;
         }
 
-        pub(
-            (roomsTopic + "/qmp6988_temperature").c_str(),
-            0, 1, toStr(reading.temperature).c_str()
-        );
-
-        pub(
-            (roomsTopic + "/qmp6988_pressure").c_str(),
-            0, 1, toStr(reading.pressure).c_str()
-        );
+        const auto temperature = toStr(reading.temperature);
+        const auto pressure = toStr(reading.pressure);
+        if (!mqttState.publishReading(publish, temperature.c_str(), pressure.c_str())) {
+            measurementFailed();
+            Log.println("[QMP6988] MQTT publish failed");
+        }
     }
 
     bool SendDiscovery()
     {
         if (configuredBus < 1) return true;
 
-        return sendSensorDiscovery("QMP6988 Temperature", EC_NONE, "temperature", "°C")
-            && sendSensorDiscovery("QMP6988 Pressure", EC_NONE, "pressure", "hPa");
+        const bool temperature = sendSensorDiscovery("QMP6988 Temperature", EC_NONE,
+            "temperature", "°C", false, "~/qmp6988_status");
+        const bool pressure = sendSensorDiscovery("QMP6988 Pressure", EC_NONE,
+            "pressure", "hPa", false, "~/qmp6988_status");
+        return temperature && pressure;
     }
 }
 

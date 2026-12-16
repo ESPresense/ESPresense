@@ -297,13 +297,20 @@ bool sendTeleSensorDiscovery(const std::string& name, const std::string& entityC
     return announce(discoveryTopic);
 }
 
-bool sendSensorDiscovery(const std::string& name, const std::string& entityCategory, const std::string& devClass, const std::string& units, bool frcUpdate) {
+bool sendSensorDiscovery(const std::string& name, const std::string& entityCategory, const std::string& devClass, const std::string& units, bool frcUpdate, const std::string& sensorAvailability) {
     auto slug = slugify(name);
     commonDiscovery();
     doc["~"] = roomsTopic;
     doc["name"] = name;
     doc["uniq_id"] = Sprintf("espresense_%06x_%s", (unsigned)CHIPID, slug.c_str());
-    doc["avty_t"] = "~/status";
+    if (sensorAvailability.empty()) {
+        doc["avty_t"] = "~/status";
+    } else {
+        auto availability = doc["avty"].createNestedArray();
+        availability.createNestedObject()["t"] = "~/status";
+        availability.createNestedObject()["t"] = sensorAvailability;
+        doc["avty_mode"] = "all";
+    }
     doc["stat_t"] = "~/" + slug;
     if (!entityCategory.empty()) doc["entity_category"] = entityCategory;
     if (!units.empty()) doc["unit_of_meas"] = units;

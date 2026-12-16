@@ -83,6 +83,7 @@ Pure logic, no MCU.
 | `test_native_bthome` | BTHome v1 and v2 object decoding; bad and encrypted frames rejected (#2695) |
 | `test_native_govee_h5105` | Govee H5105 temperature, humidity and battery from captured packets (#2695) |
 | `test_native_cse7766` | CSE7766 frame decoding (Athom plugs) |
+| `test_native_qmp6988` | QMP6988 calibration decoding, temperature and pressure compensation, unit conversion, invalid measurements and MQTT availability lifecycle |
 | `test_native_ahtx0` | AHT20 calibration status after a NACK (#2680) — the driver compiled against host stubs |
 
 ### KSensor beacon check

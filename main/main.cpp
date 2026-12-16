@@ -63,6 +63,12 @@ bool sendTelemetry(unsigned int totalSeen, unsigned int totalFpSeen, unsigned in
     }
 
     if (discovery && !sentDiscovery) {
+#ifdef SENSORS
+        // A QMP publish failure must not skip the remaining sensor announcements.
+        const bool qmpDiscovery = QMP6988::SendDiscovery();
+#else
+        const bool qmpDiscovery = true;
+#endif
         if (sendConnectivityDiscovery()
             && sendTeleSensorDiscovery("Uptime", EC_DIAGNOSTIC, "{{ value_json.uptime }}", DEVICE_CLASS_NONE, "s")
             && sendTeleSensorDiscovery("Free Mem", EC_DIAGNOSTIC, "{{ value_json.freeHeap }}", DEVICE_CLASS_NONE, "bytes")
@@ -85,7 +91,6 @@ bool sendTelemetry(unsigned int totalSeen, unsigned int totalFpSeen, unsigned in
             && BME280::SendDiscovery()
             && BMP180::SendDiscovery()
             && BMP280::SendDiscovery()
-            && QMP6988::SendDiscovery()
             && SHT::SendDiscovery()
             && TSL2561::SendDiscovery()
             && SensirionSGP30::SendDiscovery()
@@ -94,6 +99,7 @@ bool sendTelemetry(unsigned int totalSeen, unsigned int totalFpSeen, unsigned in
             && HX711::SendDiscovery()
             && DS18B20::SendDiscovery()
 #endif
+            && qmpDiscovery
         ) {
             sentDiscovery = true;
             Mqtt::PruneStaleDiscovery();
