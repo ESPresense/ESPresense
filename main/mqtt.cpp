@@ -6,6 +6,7 @@
 #include "BleFingerprintCollection.h"
 #include "GUI.h"
 #include "MqttUrl.h"
+#include "MqttDiscoveryAvailability.h"
 #include "Network.h"
 #include "defaults.h"
 #include "esp_chip_info.h"
@@ -303,14 +304,7 @@ bool sendSensorDiscovery(const std::string& name, const std::string& entityCateg
     doc["~"] = roomsTopic;
     doc["name"] = name;
     doc["uniq_id"] = Sprintf("espresense_%06x_%s", (unsigned)CHIPID, slug.c_str());
-    if (sensorAvailability.empty()) {
-        doc["avty_t"] = "~/status";
-    } else {
-        auto availability = doc["avty"].createNestedArray();
-        availability.createNestedObject()["t"] = "~/status";
-        availability.createNestedObject()["t"] = sensorAvailability;
-        doc["avty_mode"] = "all";
-    }
+    setSensorAvailability(doc, sensorAvailability);
     doc["stat_t"] = "~/" + slug;
     if (!entityCategory.empty()) doc["entity_category"] = entityCategory;
     if (!units.empty()) doc["unit_of_meas"] = units;
