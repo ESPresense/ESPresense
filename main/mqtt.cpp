@@ -226,6 +226,10 @@ static const char* chipModel() {
 }
 
 static bool announce(const std::string& topic) {
+    if (!discoveryComplete(doc)) {
+        Log.println("MQTT discovery JSON overflow");
+        return false;
+    }
     if (!pub(topic.c_str(), 0, true, doc)) return false;
     announcedTopics.insert(topic);
     return true;

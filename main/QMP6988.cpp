@@ -158,10 +158,18 @@ namespace QMP6988
         }
         if (!connected) return;
 
+        // Bind every publish in this pass to the sampled MQTT connection.
+        auto current = [generation]() {
+            return Mqtt::connected() && Mqtt::connectionGeneration() == generation;
+        };
+        auto publishCurrent = [&](const char* topic, const char* value) {
+            return publishIfCurrent(current, publish, topic, value);
+        };
+
         const unsigned long now = millis();
         if (clearAttempted && now - lastClearAttempt < 1000) return;
         lastClearAttempt = now;
-        clearAttempted = !mqttState.clearRetained(publish);
+        clearAttempted = !mqttState.clearRetained(publishCurrent);
         if (clearAttempted) return;
 
         if (!initialized) return;
@@ -246,7 +254,7 @@ namespace QMP6988
 
         const auto temperature = toStr(reading.temperature);
         const auto pressure = toStr(reading.pressure);
-        if (!mqttState.publishReading(publish, temperature.c_str(), pressure.c_str())) {
+        if (!mqttState.publishReading(publishCurrent, temperature.c_str(), pressure.c_str())) {
             measurementFailed();
             Log.println("[QMP6988] MQTT publish failed");
         }

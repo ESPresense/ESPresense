@@ -5,6 +5,14 @@
 // On reconnect or failure, remove retained readings before accepting new ones.
 namespace QMP6988
 {
+    // A reconnect can happen inside the MQTT publish call. Check on both sides
+    // so the caller retries cleanup instead of accepting a stale generation.
+    template<typename Current, typename Publish>
+    bool publishIfCurrent(Current current, Publish publish, const char* topic, const char* value)
+    {
+        return current() && publish(topic, value) && current();
+    }
+
     class MqttState
     {
         bool connected = false;

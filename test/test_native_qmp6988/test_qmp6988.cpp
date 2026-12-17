@@ -239,6 +239,49 @@ void test_mqtt_partial_failure_requires_cleanup()
     TEST_ASSERT_TRUE(state.publishReading(succeed, "22", "998"));
 }
 
+void test_mqtt_reconnect_during_publish()
+{
+    for (int reconnectAt = 1; reconnectAt <= 3; ++reconnectAt) {
+        QMP6988::MqttState state;
+        unsigned generation = 1;
+        int calls = 0;
+        auto current = [&]() { return generation == 1; };
+        auto publish = [&](const char*, const char*) {
+            if (++calls == reconnectAt) ++generation;
+            return true;
+        };
+        auto guarded = [&](const char* topic, const char* value) {
+            return QMP6988::publishIfCurrent(current, publish, topic, value);
+        };
+        state.connection(true, 1);
+        TEST_ASSERT_FALSE(state.clearRetained(guarded));
+        TEST_ASSERT_EQUAL_INT(reconnectAt, calls);
+        TEST_ASSERT_FALSE(state.publishReading(guarded, "22", "998"));
+        state.connection(true, generation);
+        auto succeed = [](const char*, const char*) { return true; };
+        TEST_ASSERT_TRUE(state.clearRetained(succeed));
+        TEST_ASSERT_TRUE(state.publishReading(succeed, "22", "998"));
+    }
+
+    QMP6988::MqttState state;
+    auto succeed = [](const char*, const char*) { return true; };
+    state.connection(true, 1);
+    TEST_ASSERT_TRUE(state.clearRetained(succeed));
+    unsigned generation = 1;
+    int calls = 0;
+    auto current = [&]() { return generation == 1; };
+    auto publish = [&](const char*, const char*) { ++calls; ++generation; return true; };
+    auto guarded = [&](const char* topic, const char* value) {
+        return QMP6988::publishIfCurrent(current, publish, topic, value);
+    };
+    TEST_ASSERT_FALSE(state.publishReading(guarded, "22", "998"));
+    TEST_ASSERT_EQUAL_INT(1, calls);
+    TEST_ASSERT_FALSE(state.publishReading(guarded, "22", "998"));
+    state.connection(true, generation);
+    TEST_ASSERT_TRUE(state.clearRetained(succeed));
+    TEST_ASSERT_TRUE(state.publishReading(succeed, "22", "998"));
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
@@ -254,6 +297,7 @@ int main(int, char**)
     RUN_TEST(test_mqtt_requires_fresh_readings_after_reconnect);
     RUN_TEST(test_mqtt_reconnect_between_polls);
     RUN_TEST(test_mqtt_partial_failure_requires_cleanup);
+    RUN_TEST(test_mqtt_reconnect_during_publish);
 
     return UNITY_END();
 }
