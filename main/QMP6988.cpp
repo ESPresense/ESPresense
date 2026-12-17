@@ -52,7 +52,6 @@ namespace QMP6988
         MqttState mqttState;
         unsigned long lastClearAttempt = 0;
         bool clearAttempted = false;
-        bool wasConnected = false;
         bool busUnavailable = false;
 
         bool publish(const char* suffix, const char* value)
@@ -151,9 +150,8 @@ namespace QMP6988
         if (configuredBus < 1) return;
 
         const bool connected = Mqtt::connected();
-        mqttState.connection(connected);
-        if (connected != wasConnected) {
-            wasConnected = connected;
+        const uint32_t generation = Mqtt::connectionGeneration();
+        if (mqttState.connection(connected, generation)) {
             clearAttempted = false;
             measurementPending = false;
             firstMeasurement = true;

@@ -1,6 +1,7 @@
 #include "mqtt.h"
 
 #include <memory>
+#include <atomic>
 #include <set>
 
 #include "BleFingerprintCollection.h"
@@ -28,7 +29,8 @@ std::set<std::string> announcedTopics;
 namespace Mqtt {
 namespace {
 esp_mqtt_client_handle_t client = nullptr;
-bool isConnected = false;
+std::atomic<bool> isConnected{false};
+std::atomic<uint32_t> generation{0};
 std::string topicBuffer, payloadBuffer;
 
 std::string ownDiscoveryFilter;  // <prefix>/+/espresense_<chip>/+/config while subscribed
@@ -70,6 +72,7 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
     auto* ev = (esp_mqtt_event_handle_t)data;
     switch ((esp_mqtt_event_id_t)id) {
         case MQTT_EVENT_CONNECTED:
+            generation.fetch_add(1);
             isConnected = true;
             esp_mqtt_client_subscribe(client, "espresense/rooms/*/+/set", 1);
             esp_mqtt_client_subscribe(client, setTopic.c_str(), 1);
@@ -176,6 +179,7 @@ void Setup(const std::string& uri, const std::string& user, const std::string& p
 }
 
 bool connected() { return isConnected; }
+uint32_t connectionGeneration() { return generation.load(); }
 bool configured() { return client != nullptr; }
 
 void reconnect() {

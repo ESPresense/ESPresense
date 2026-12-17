@@ -184,7 +184,7 @@ void test_mqtt_requires_fresh_readings_after_reconnect()
 
     TEST_ASSERT_FALSE(state.clearRetained(publish));
     TEST_ASSERT_FALSE(state.publishReading(publish, "22", "998"));
-    state.connection(true);
+    state.connection(true, 1);
     TEST_ASSERT_TRUE(state.clearRetained(publish));
     TEST_ASSERT_EQUAL_UINT32(3, messages.size());
     TEST_ASSERT_EQUAL_STRING("qmp6988_status=offline", messages[0].c_str());
@@ -193,11 +193,27 @@ void test_mqtt_requires_fresh_readings_after_reconnect()
     TEST_ASSERT_TRUE(state.publishReading(publish, "22", "998"));
     TEST_ASSERT_EQUAL_STRING("qmp6988_status=online", messages.back().c_str());
 
-    state.connection(false);
-    state.connection(true);
+    state.connection(false, 1);
+    state.connection(true, 2);
     TEST_ASSERT_FALSE(state.publishReading(publish, "23", "999"));
     TEST_ASSERT_TRUE(state.clearRetained(publish));
     TEST_ASSERT_EQUAL_STRING("qmp6988_pressure=", messages.back().c_str());
+}
+
+void test_mqtt_reconnect_between_polls()
+{
+    QMP6988::MqttState state;
+    auto publish = [](const char*, const char*) { return true; };
+
+    TEST_ASSERT_TRUE(state.connection(true, 1));
+    TEST_ASSERT_TRUE(state.clearRetained(publish));
+    TEST_ASSERT_TRUE(state.publishReading(publish, "22", "998"));
+    TEST_ASSERT_FALSE(state.connection(true, 1));
+    // Disconnect and reconnect occurred between polls.
+    TEST_ASSERT_TRUE(state.connection(true, 2));
+    TEST_ASSERT_FALSE(state.publishReading(publish, "23", "999"));
+    TEST_ASSERT_TRUE(state.clearRetained(publish));
+    TEST_ASSERT_TRUE(state.publishReading(publish, "23", "999"));
 }
 
 void test_mqtt_partial_failure_requires_cleanup()
@@ -207,7 +223,7 @@ void test_mqtt_partial_failure_requires_cleanup()
     auto failSecond = [&](const char*, const char*) { return ++calls != 2; };
     auto succeed = [](const char*, const char*) { return true; };
 
-    state.connection(true);
+    state.connection(true, 1);
     TEST_ASSERT_FALSE(state.clearRetained(failSecond));
     TEST_ASSERT_FALSE(state.publishReading(succeed, "22", "998"));
     TEST_ASSERT_TRUE(state.clearRetained(succeed));
@@ -236,6 +252,7 @@ int main(int, char**)
     RUN_TEST(test_invalid_measurements);
     RUN_TEST(test_randomized_measurements);
     RUN_TEST(test_mqtt_requires_fresh_readings_after_reconnect);
+    RUN_TEST(test_mqtt_reconnect_between_polls);
     RUN_TEST(test_mqtt_partial_failure_requires_cleanup);
 
     return UNITY_END();

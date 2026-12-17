@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 
 // A sensor is available only after both fresh readings have been published.
 // On reconnect or failure, remove retained readings before accepting new ones.
@@ -9,14 +10,18 @@ namespace QMP6988
         bool connected = false;
         bool clearPending = true;
         bool available = false;
+        uint32_t generation = 0;
 
     public:
-        void connection(bool isConnected)
+        // Return true when the connection changed, even between two polls.
+        bool connection(bool isConnected, uint32_t currentGeneration)
         {
-            if (connected == isConnected) return;
+            if (connected == isConnected && generation == currentGeneration) return false;
             connected = isConnected;
+            generation = currentGeneration;
             clearPending = true;
             available = false;
+            return true;
         }
 
         void invalidate()

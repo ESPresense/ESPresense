@@ -4,6 +4,7 @@
 #include <freertos/task.h>
 
 #include <string>
+#include <cstdint>
 
 #include "rssi.h"
 
@@ -19,6 +20,8 @@ namespace Mqtt {
 void Setup(const std::string& uri, const std::string& user, const std::string& pass,
            const std::string& clientId, const std::string& willTopic, std::string caPem);
 bool connected();
+// Changes on every successful MQTT connection, including brief reconnects.
+uint32_t connectionGeneration();
 // False when there's no client: the server setting couldn't be used, so reconnecting won't help.
 bool configured();
 void reconnect();
