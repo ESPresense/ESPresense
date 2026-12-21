@@ -49,7 +49,7 @@ jobs:
           echo "Base $base, drafting $tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "from=$base" >> "$GITHUB_OUTPUT"
-      - uses: release-drafter/release-drafter@v7
+      - uses: release-drafter/release-drafter@v8
         with:
           tag: ${{ steps.next.outputs.tag }}
           name: ${{ steps.next.outputs.tag }}
