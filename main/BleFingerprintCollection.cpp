@@ -57,16 +57,21 @@ size_t findEmptySlot() {
 size_t findEvictionSlot() {
     size_t candidate = static_cast<size_t>(-1);
     unsigned long oldestAge = 0;
+    bool candidateHidden = false;
 
     for (size_t i = 0; i < fingerprints.size(); ++i) {
         auto &slot = fingerprints[i];
         if (slot.fingerprint == nullptr || slot.refs != 0)
             continue;
 
+        // Reclaim filtered IDs first. A later advert can identify an evicted device again.
+        bool hidden = slot.fingerprint->isHidden();
         auto age = slot.fingerprint->getMsSinceLastSeen();
-        if (candidate == static_cast<size_t>(-1) || age > oldestAge) {
+        if (candidate == static_cast<size_t>(-1) ||
+            (hidden != candidateHidden ? hidden : age > oldestAge)) {
             candidate = i;
             oldestAge = age;
+            candidateHidden = hidden;
         }
     }
 
