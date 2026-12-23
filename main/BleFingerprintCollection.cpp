@@ -1,5 +1,7 @@
 #include "BleFingerprintCollection.h"
 
+#include "DeviceConfigJson.h"
+#include "DeviceConfigStore.h"
 #include "IBeacon.h"
 
 #include <algorithm>
@@ -153,8 +155,7 @@ int forgetMs = DEFAULT_FORGET_MS,
     countMs = DEFAULT_COUNT_MS,
     requeryMs = DEFAULT_REQUERY_MS,
     maxFingerprints = DEFAULT_MAX_FINGERPRINTS;
-std::vector<DeviceConfig> deviceConfigs;
-std::vector<uint8_t *> irks;
+IrkTable<MAX_IRKS> irks;
 TCallbackBool onSeen = nullptr;
 TCallbackFingerprint onAdd = nullptr;
 TCallbackFingerprint onDel = nullptr;
@@ -169,6 +170,12 @@ const TickType_t MAX_WAIT = pdMS_TO_TICKS(100);
 unsigned long lastCleanup = 0;
 SemaphoreHandle_t fingerprintMutex;
 SemaphoreHandle_t deviceConfigMutex;
+
+// Guarded by deviceConfigMutex. Written on the MQTT task, read on the BLE host and httpd tasks.
+alignas(4) uint8_t deviceConfigBytes[DEVICE_CONFIG_BYTES];
+DeviceConfigStore deviceConfigs(deviceConfigBytes, sizeof(deviceConfigBytes));
+bool configsFullLogged = false;
+bool irksFullLogged = false;
 
 // Holds fingerprintMutex for the scope, then runs the deferred onDel callbacks
 // *after* releasing it. onDel logs to serial and TCP, which blocks for
@@ -230,117 +237,133 @@ void Seen(const Ble::Advert *advertisedDevice) {
     if (onSeen) onSeen(false);
 }
 
-enum class AddOrReplaceResult {
-    Failed,
-    Added,
-    Replaced,
-};
-
-/**
- * @brief Add a device configuration or replace an existing one with the same id.
- *
- * If the provided config has a non-empty alias, any existing configs with the same alias but a different id
- * are removed and their ids are scheduled for deletion (deletion occurs after the function returns).
- *
- * @param config DeviceConfig to add or use to replace an existing entry with the same `id`.
- * @return Added for a new config, Replaced when an existing config was updated, Failed if the mutex
- *         could not be acquired (shared state left unchanged).
- */
-AddOrReplaceResult addOrReplace(DeviceConfig config) {
+// Adds a key to irks; adds come from the MQTT task (irk: configs) and the main task
+// (known_irks), so they take deviceConfigMutex.
+bool addIrk(const uint8_t *key) {
     if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
-        log_e("Couldn't take deviceConfigMutex in addOrReplace!");
-        return AddOrReplaceResult::Failed;
+        log_e("Couldn't take deviceConfigMutex in addIrk!");
+        return false;
     }
-
-    std::vector<std::string> idsToDelete;
-    bool isReplacement = false;
-
-    if (!config.alias.empty()) {
-        for (auto it = deviceConfigs.begin(); it != deviceConfigs.end();) {
-            if (it->alias == config.alias && it->id != config.id) {
-                idsToDelete.push_back(it->id);
-                it = deviceConfigs.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
-
-    for (auto &it : deviceConfigs) {
-        if (it.id == config.id) {
-            it = config;
-            isReplacement = true;
-            break;
-        }
-    }
-
-    if (!isReplacement) {
-        deviceConfigs.push_back(config);
-    }
-
+    auto added = irks.add(key);
     xSemaphoreGive(deviceConfigMutex);
-
-    // Call deleteConfig outside the critical section to avoid mutex re-entrance
-    for (const std::string &id : idsToDelete) {
-        deleteConfig(id);
+    if (added == decltype(irks)::Add::Full && !irksFullLogged) {
+        irksFullLogged = true;
+        Log.printf("IRKs full (%u): later keys are ignored\n", (unsigned)irks.capacity());
     }
-
-    return isReplacement ? AddOrReplaceResult::Replaced : AddOrReplaceResult::Added;
+    return added != decltype(irks)::Add::Full;
 }
 
-bool removeConfig(const std::string &id) {
+// 32 hex digits (or more; the rest is ignored, as hextostr did) to a 16-byte key.
+bool hexToKey(std::string_view hex, uint8_t *key) {
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+    };
+    if (hex.size() < 2 * IrkTable<MAX_IRKS>::kKeyBytes || (hex.size() & 1)) return false;
+    for (size_t i = 0; i < IrkTable<MAX_IRKS>::kKeyBytes; ++i) {
+        int hi = nibble(hex[2 * i]), lo = nibble(hex[2 * i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        key[i] = static_cast<uint8_t>(hi << 4 | lo);
+    }
+    return true;
+}
+
+bool removeConfig(std::string_view id) {
     if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
         log_e("Couldn't take deviceConfigMutex in removeConfig!");
         return false;
     }
-
-    auto it = std::remove_if(deviceConfigs.begin(), deviceConfigs.end(),
-        [&id](const DeviceConfig &config) { return config.id == id; });
-
-    bool removed = it != deviceConfigs.end();
-    deviceConfigs.erase(it, deviceConfigs.end());
-
+    bool removed = deviceConfigs.erase(id);
+    if (removed) configsFullLogged = false;
     xSemaphoreGive(deviceConfigMutex);
     return removed;
 }
 
-bool Config(std::string &id, std::string &json) {
+// Nothing here allocates until a config actually changes: the JSON is parsed on the stack and
+// the config goes into the fixed store. Every node gets every retained config again on each
+// reconnect, nearly all of them unchanged.
+bool Config(std::string_view id, std::string_view json) {
     if (json.empty()) {
         return removeConfig(id);
     }
 
-    DynamicJsonDocument doc(512);
-    deserializeJson(doc, json);
-
-    DeviceConfig config = {};
-    config.id = id;
-    if (doc.containsKey("id")) {
-        auto alias = doc["id"].as<std::string>();
-        if (alias != id) config.alias = alias;
-    }
-    if (doc.containsKey("rssi@1m"))
-        config.calRssi = doc["rssi@1m"].as<rssi1m_t>();
-    if (doc.containsKey("name"))
-        config.name = doc["name"].as<std::string>();
-    if (doc.containsKey("connect") && doc["connect"].is<bool>())
-        config.allowConnect = doc["connect"].as<bool>();
-    auto result = addOrReplace(config);
-    if (result == AddOrReplaceResult::Failed)
+    DeviceConfigDoc doc;
+    DeviceConfigStore::Fields config;
+    if (!parseDeviceConfig(id, json, doc, config)) {
+        Log.printf("Config | %.*s: too long, ignored\n", (int)std::min<size_t>(id.size(), 64), id.data());
         return false;
-
-    if (result == AddOrReplaceResult::Added) {
-        if (startsWith(id, "irk:")) {
-            auto irk_hex = id.substr(4);
-            auto *irk = new uint8_t[16];
-            if (!hextostr(irk_hex, irk, 16))
-                return false;
-            irks.push_back(irk);
-        }
     }
+    if (!DeviceConfigStore::fits(config)) {
+        Log.printf("Config | %.*s: id, alias or name over %u bytes, ignored\n", (int)std::min<size_t>(id.size(), 64), id.data(), (unsigned)DeviceConfigStore::kMaxField);
+        return false;
+    }
+
+    // An irk: id that isn't a key is refused before anything is stored.
+    bool const isIrk = id.size() >= 4 && id.substr(0, 4) == "irk:";
+    uint8_t irk[IrkTable<MAX_IRKS>::kKeyBytes];
+    if (isIrk && !hexToKey(id.substr(4), irk)) {
+        Log.printf("Config | %.*s: not an IRK (32 hex digits), ignored\n", (int)std::min<size_t>(id.size(), 64), id.data());
+        return false;
+    }
+
+    // Another id with this alias is replaced in the same step; it's deleted from the broker
+    // after the new config is stored (outside the mutex: deleteConfig publishes).
+    char taken[DeviceConfigStore::kMaxField + 1];
+    if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
+        log_e("Couldn't take deviceConfigMutex in Config!");
+        return false;
+    }
+    DeviceConfigStore::Put const result = deviceConfigs.put(config, taken);
+    bool const logFull = result == DeviceConfigStore::Put::Full && !configsFullLogged;
+    if (logFull) configsFullLogged = true;
+    unsigned const count = deviceConfigs.count(), used = deviceConfigs.used();
+    xSemaphoreGive(deviceConfigMutex);
+    if (logFull)
+        Log.printf("Config | %.*s doesn't fit: store holds %u configs (%u/%u bytes); configs that don't fit are refused\n",
+                   (int)std::min<size_t>(id.size(), 60), id.data(), count, used, (unsigned)deviceConfigs.capacity());
+    if (taken[0]) {
+        if (freeHeap() < MQTT_MIN_FREE_MEMORY || maxAllocHeap() < MIN_MAX_ALLOC_HEAP)
+            Log.printf("Config | %s: low memory, not deleted from the broker\n", taken);
+        else
+            deleteConfig(taken);
+    }
+
+    switch (result) {
+        case DeviceConfigStore::Put::Unchanged:
+            return true;  // fingerprints already have it
+        case DeviceConfigStore::Put::Pending:  // stored earlier, but the fingerprints weren't updated
+            break;
+        case DeviceConfigStore::Put::Full:
+        case DeviceConfigStore::Put::TooLong:
+            return false;
+        case DeviceConfigStore::Put::Added:
+            if (isIrk) addIrk(irk);
+            break;
+        case DeviceConfigStore::Put::Replaced:
+            break;
+    }
+
+    // Updating the fingerprints allocates (their ids and names are strings). A changed config
+    // is rare, but don't take the last of the heap for it. New fingerprints read the store on
+    // their own; for the current ones the config stays marked pending, and its next replay
+    // (the next reconnect at the latest) tries again.
+    auto setPending = [&](bool pending) {
+        if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) return;
+        deviceConfigs.setPending(id, pending);
+        xSemaphoreGive(deviceConfigMutex);
+    };
+    if (freeHeap() < MQTT_MIN_FREE_MEMORY || maxAllocHeap() < MIN_MAX_ALLOC_HEAP) {
+        Log.printf("Config | %.*s: low memory, stored but current fingerprints not updated\n", (int)std::min<size_t>(id.size(), 64), id.data());
+        setPending(true);
+        return true;
+    }
+    const std::string configId(id), alias(config.alias), name(config.name);
 
     FingerprintLock lock;
     if (!lock) {
         log_e("Couldn't take fingerprintMutex in Config!");
+        setPending(true);
         return false;
     }
     for (auto &slot : fingerprints) {
@@ -349,15 +372,16 @@ bool Config(std::string &id, std::string &json) {
 
         auto *fingerprint = slot.fingerprint;
         auto it_id = fingerprint->getId();
-        if (it_id == id || it_id == config.alias) {
-            fingerprint->setName(config.name);
-            fingerprint->setId(config.alias.length() > 0 ? config.alias : config.id, ID_TYPE_ALIAS, config.name);
+        if (it_id == configId || it_id == alias) {
+            fingerprint->setName(name);
+            fingerprint->setId(alias.length() > 0 ? alias : configId, ID_TYPE_ALIAS, name);
             if (config.calRssi != NO_RSSI)
                 fingerprint->set1mRssi(config.calRssi);
         } else
             fingerprint->fingerprintAddress();
     }
 
+    if (result == DeviceConfigStore::Put::Pending) setPending(false);
     return true;
 }
 
@@ -405,12 +429,10 @@ void ConnectToWifi(bool updating) {
 
         auto irk_hex = knownIrks.substr(start, end - start);
         start = end;
-        auto *irk = new uint8_t[16];
-        if (!hextostr(irk_hex, irk, 16)) {
-            delete[] irk;
+        uint8_t irk[IrkTable<MAX_IRKS>::kKeyBytes];
+        if (!hextostr(irk_hex, irk, sizeof(irk)))
             continue;
-        }
-        irks.push_back(irk);
+        addIrk(irk);
     }
 }
 
@@ -625,14 +647,9 @@ size_t Size(bool cleanup) {
 
 bool FindDeviceConfig(const std::string &id, DeviceConfig &config) {
     if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) == pdTRUE) {
-        auto it = std::find_if(deviceConfigs.begin(), deviceConfigs.end(), [id](DeviceConfig dc) { return dc.id == id; });
-        if (it != deviceConfigs.end()) {
-            config = *it;
-            xSemaphoreGive(deviceConfigMutex);
-            return true;
-        }
+        bool found = deviceConfigs.find(id, config);
         xSemaphoreGive(deviceConfigMutex);
-        return false;
+        return found;
     }
     log_e("Couldn't take deviceConfigMutex!");
     return false;
@@ -640,17 +657,24 @@ bool FindDeviceConfig(const std::string &id, DeviceConfig &config) {
 
 bool FindDeviceConfigByAlias(const std::string &alias, DeviceConfig &config) {
     if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) == pdTRUE) {
-        auto it = std::find_if(deviceConfigs.begin(), deviceConfigs.end(), [alias](DeviceConfig dc) { return dc.alias == alias; });
-        if (it != deviceConfigs.end()) {
-            config = *it;
-            xSemaphoreGive(deviceConfigMutex);
-            return true;
-        }
+        bool found = deviceConfigs.findByAlias(alias, config);
         xSemaphoreGive(deviceConfigMutex);
-        return false;
+        return found;
     }
     log_e("Couldn't take deviceConfigMutex!");
     return false;
+}
+
+size_t CopyDeviceConfigs(uint8_t *dst, size_t dstSize, uint16_t &count) {
+    count = 0;
+    if (xSemaphoreTake(deviceConfigMutex, MAX_WAIT) != pdTRUE) {
+        log_e("Couldn't take deviceConfigMutex!");
+        return 0;
+    }
+    size_t const used = deviceConfigs.copyTo(dst, dstSize);
+    if (used) count = static_cast<uint16_t>(deviceConfigs.count());
+    xSemaphoreGive(deviceConfigMutex);
+    return used;
 }
 
 }  // namespace BleFingerprintCollection

@@ -1,6 +1,9 @@
 #define VAR_DECLS
 #include "main.h"
 
+#include <algorithm>
+#include <string_view>
+
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 
@@ -373,23 +376,32 @@ static void setMqttUrl(const std::string &payload) {
     esp_restart();
 }
 
-void onMqttMessage(const char *topic, const char *payload) {
-    std::string const top = topic;
-    std::string pay = payload;
+// Runs on the MQTT task for every inbound message; topic and payload aren't NUL-terminated.
+// A device config (every one in the deployment arrives on each reconnect) is handled without
+// allocating; a /set command copies into strings for the handlers, so it waits for memory.
+void onMqttMessage(std::string_view top, std::string_view payload) {
+    // Log lines stay inside Logger's 192-byte stack buffer: a longer one would allocate.
+    auto const shown = [](std::string_view s, size_t max) { return (int)std::min(s.size(), max); };
 
     auto setPos = top.rfind("/set");
     auto configPos = top.rfind("/config");
-    if (configPos != std::string::npos && configPos > 1) {
+    if (configPos != std::string_view::npos && configPos > 1) {
         auto idPos = top.rfind('/', configPos - 1);
-        if (idPos == std::string::npos) goto skip;
+        if (idPos == std::string_view::npos) goto skip;
         auto id = top.substr(idPos + 1, configPos - idPos - 1);
-        Log.printf("%u Config | %s to %s\n", (unsigned)xPortGetCoreID(), id.c_str(), pay.c_str());
-        BleFingerprintCollection::Config(id, pay);
-    } else if (setPos != std::string::npos && setPos > 1) {
+        Log.printf("%u Config | %.*s to %.*s%s\n", (unsigned)xPortGetCoreID(), shown(id, 60), id.data(), shown(payload, 110), payload.data(), payload.size() > 110 ? "..." : "");
+        BleFingerprintCollection::Config(id, payload);
+    } else if (setPos != std::string_view::npos && setPos > 1) {
         auto commandPos = top.rfind('/', setPos - 1);
-        if (commandPos == std::string::npos) goto skip;
-        auto command = top.substr(commandPos + 1, setPos - commandPos - 1);
-        Log.printf("%u Set    | %s to %s\n", (unsigned)xPortGetCoreID(), command.c_str(),
+        if (commandPos == std::string_view::npos) goto skip;
+        if (freeHeap() < MQTT_MIN_FREE_MEMORY || maxAllocHeap() < MIN_MAX_ALLOC_HEAP + payload.size()) {
+            Log.printf("%u Set    | %.*s dropped: low memory\n", (unsigned)xPortGetCoreID(), shown(top, 120), top.data());
+            return;
+        }
+        std::string command(top.substr(commandPos + 1, setPos - commandPos - 1));
+        std::string pay(payload);
+        Log.printf("%u Set    | %s to %.*s\n", (unsigned)xPortGetCoreID(), command.c_str(),
+                   command == "wifi-password" ? 8 : command == "mqtt-url" ? 160 : shown(pay, 120),
                    command == "wifi-password" ? "(hidden)"
                    : command == "mqtt-url"    ? MqttUrl::redacted(pay).c_str()
                                               : pay.c_str());
@@ -416,7 +428,7 @@ void onMqttMessage(const char *topic, const char *payload) {
         if (changed) online = false;
     } else {
     skip:
-        Log.printf("%u Unknown| %s to %s\n", (unsigned)xPortGetCoreID(), topic, payload);
+        Log.printf("%u Unknown| %.*s to %.*s\n", (unsigned)xPortGetCoreID(), shown(top, 80), top.data(), shown(payload, 80), payload.data());
     }
 }
 
