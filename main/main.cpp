@@ -63,6 +63,12 @@ bool sendTelemetry(unsigned int totalSeen, unsigned int totalFpSeen, unsigned in
     }
 
     if (discovery && !sentDiscovery) {
+#ifdef SENSORS
+        // A QMP publish failure must not skip the remaining sensor announcements.
+        const bool qmpDiscovery = QMP6988::SendDiscovery();
+#else
+        const bool qmpDiscovery = true;
+#endif
         if (sendConnectivityDiscovery()
             && sendTeleSensorDiscovery("Uptime", EC_DIAGNOSTIC, "{{ value_json.uptime }}", DEVICE_CLASS_NONE, "s")
             && sendTeleSensorDiscovery("Free Mem", EC_DIAGNOSTIC, "{{ value_json.freeHeap }}", DEVICE_CLASS_NONE, "bytes")
@@ -93,6 +99,7 @@ bool sendTelemetry(unsigned int totalSeen, unsigned int totalFpSeen, unsigned in
             && HX711::SendDiscovery()
             && DS18B20::SendDiscovery()
 #endif
+            && qmpDiscovery
         ) {
             sentDiscovery = true;
             Mqtt::PruneStaleDiscovery();
@@ -249,6 +256,7 @@ void setupNetwork() {
     BME280::ConnectToWifi(updating);
     BMP180::ConnectToWifi(updating);
     BMP280::ConnectToWifi(updating);
+    QMP6988::ConnectToWifi(updating);
     SHT::ConnectToWifi(updating);
     TSL2561::ConnectToWifi(updating);
     SensirionSGP30::ConnectToWifi(updating);
@@ -311,6 +319,7 @@ void setupNetwork() {
     BME280::SerialReport();
     BMP180::SerialReport();
     BMP280::SerialReport();
+    QMP6988::SerialReport();
     SHT::SerialReport();
     TSL2561::SerialReport();
     SensirionSGP30::SerialReport();
@@ -621,6 +630,7 @@ void setup() {
     BME280::Setup();
     BMP180::Setup();
     BMP280::Setup();
+    QMP6988::Setup();
     SHT::Setup();
     TSL2561::Setup();
     SensirionSGP30::Setup();
@@ -693,6 +703,7 @@ void loop() {
     BME280::Loop();
     BMP180::Loop();
     BMP280::Loop();
+    QMP6988::Loop();
     SHT::Loop();
     TSL2561::Loop();
     SensirionSGP30::Loop();
