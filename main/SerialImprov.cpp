@@ -245,7 +245,7 @@ void sendImprovInfoResponse() {
 #endif
 
     SerialImprov::Packets::PacketBuffer packet =
-        SerialImprov::Packets::BuildInfoResponse("ESPresense", versionString, "esp32", room.c_str());
+        SerialImprov::Packets::BuildInfoResponse("ESPresense", versionString, CONFIG_IDF_TARGET, room.c_str());
 
     writeBytes(packet.data, packet.size);
     Log.println("[Improv] Info response sent");
