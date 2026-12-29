@@ -4,6 +4,7 @@
 #include <string>
 
 #include "Logger.h"
+#include "MqttDiscoveryAvailability.h"
 #include "util.h"
 
 /*----------------------------------------------------------------------------
@@ -22,7 +23,7 @@ globals.h — #define VAR_DECLS before including to define; otherwise extern.
 
 _DECL std::string room, id, statusTopic, teleTopic, roomsTopic, setTopic, configTopic;
 _DECL std::string homeAssistantDiscoveryPrefix;
-_DECL DynamicJsonDocument doc _INIT_N(((768)));
+_DECL DynamicJsonDocument doc _INIT_N(((DISCOVERY_JSON_CAPACITY)));
 _DECL std::string localIp;
 _DECL std::string board;  // what this node is (e.g. "SwitchBot Plug Mini"); set by templates
 _DECL bool enrolling;

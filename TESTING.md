@@ -27,6 +27,17 @@ flood need the rack, but the per-board check does not: flash your own board with
 `improv_wifi.py` and `hil_monitor.py` against it as described under "Running by hand" in the
 [firmware-tester README](https://github.com/ESPresense/firmware-tester#running-by-hand).
 
+### QMP6988 hardware smoke test
+
+On 2026-12-16, an M5Stack AtomS3 Lite with an M5Stack ENV III was flashed over USB with the `esp32s3-cdc` factory image built from `7c4f277`. The flash hash was verified and the node rebooted successfully.
+
+- I²C bus 1 used SDA GPIO2 and SCL GPIO1. The serial log reported the QMP6988 at `0x70` and `[QMP6988] Initialized`.
+- The node connected to Wi-Fi and published sensor readings to MQTT. FHEM received 997.64 hPa from `espresense/rooms/<room>/qmp6988_pressure` and 22.32 °C from `espresense/rooms/<room>/qmp6988_temperature`.
+- The SHT30 reported 22.36 °C and 61.05% relative humidity at the same observed timestamp. The temperature difference was 0.04 °C.
+- BLE advertisements were observed after startup. The QMP6988 driver is configured to measure every 60 seconds.
+
+This is a single-board smoke test. Long-term stability, measurement accuracy against a reference instrument, and OTA updates were not validated by this test.
+
 ## The gates
 
 | Gate | Workflow | Runs on | What it asserts |
@@ -72,6 +83,8 @@ Pure logic, no MCU.
 | `test_native_bthome` | BTHome v1 and v2 object decoding; bad and encrypted frames rejected (#2695) |
 | `test_native_govee_h5105` | Govee H5105 temperature, humidity and battery from captured packets (#2695) |
 | `test_native_cse7766` | CSE7766 frame decoding (Athom plugs) |
+| `test_native_mqtt_availability` | Home Assistant sensor availability JSON, including single-topic and multi-topic configurations |
+| `test_native_qmp6988` | QMP6988 calibration decoding, temperature and pressure compensation, unit conversion, invalid measurements and MQTT availability lifecycle |
 | `test_native_ahtx0` | AHT20 calibration status after a NACK (#2680) — the driver compiled against host stubs |
 
 ### KSensor beacon check
