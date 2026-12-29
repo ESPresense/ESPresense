@@ -3,10 +3,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <climits>
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include "HttpStatic.h"
 #include "Logger.h"
@@ -381,6 +383,8 @@ void begin() {
     conf.format_if_mount_failed = true;
     esp_err_t err = esp_vfs_spiffs_register(&conf);
     if (err != ESP_OK) Log.printf("SPIFFS mount failed: %s\n", esp_err_to_name(err));
+    // Losing power during a save can damage other settings. Better to lose them all (the node opens its hotspot).
+    else if (esp_spiffs_check("spiffs") != ESP_OK) esp_spiffs_format("spiffs");
 }
 
 std::string slurp(const std::string& fn) {
@@ -396,11 +400,14 @@ std::string slurp(const std::string& fn) {
 
 bool spurt(const std::string& fn, const std::string& content) {
     if (content.empty()) return exists(fn) ? remove(fn) : true;
+    errno = 0;
     FILE* f = fopen(path(fn).c_str(), "w");
-    if (!f) return false;
-    size_t w = fwrite(content.data(), 1, content.size(), f);
-    bool closed = fclose(f) == 0;  // the final flush happens here
-    return w == content.size() && closed;
+    size_t w = f ? fwrite(content.data(), 1, content.size(), f) : 0;
+    bool closed = f && fclose(f) == 0;  // the final flush happens here
+    if (w == content.size() && closed) return true;
+    // Damaged, not full (ENOSPC): reformat and save again, once per boot in case the flash is dead.
+    static bool reformatted = false;
+    return errno == EIO && !std::exchange(reformatted, true) && esp_spiffs_format("spiffs") == ESP_OK && spurt(fn, content);
 }
 
 bool exists(const std::string& fn) {
