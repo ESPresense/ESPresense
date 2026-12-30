@@ -246,27 +246,27 @@ bool Command(std::string& command, std::string& pay) {
         uint8_t r = root["color"]["r"];
         uint8_t g = root["color"]["g"];
         uint8_t b = root["color"]["b"];
-        sendNewState = sendNewState || bulb->setColor(r, g, b);
+        sendNewState |= bulb->setColor(r, g, b);
     }
 
     if (root.containsKey("brightness")) {
-        sendNewState = sendNewState || bulb->setBrightness(root["brightness"]);
+        sendNewState |= bulb->setBrightness(root["brightness"]);
     }
 
     if (root.containsKey("white_value")) {
-        sendNewState = sendNewState || bulb->setWhite(root["white_value"]);
+        sendNewState |= bulb->setWhite(root["white_value"]);
     }
 
     if (root.containsKey("color_temp")) {
-        sendNewState = sendNewState || bulb->setColorTemperature(root["color_temp"]);
+        sendNewState |= bulb->setColorTemperature(root["color_temp"]);
     }
 
     if (root.containsKey("effect")) {
-        sendNewState = sendNewState || bulb->setEffect(root["effect"]);
+        sendNewState |= bulb->setEffect(root["effect"]);
     }
 
     if (root.containsKey("state"))
-        sendNewState = sendNewState || bulb->setState(root["state"] == MQTT_STATE_ON_PAYLOAD);
+        sendNewState |= bulb->setState(root["state"] == MQTT_STATE_ON_PAYLOAD);
 
     if (sendNewState) sendState(bulb);
     return true;

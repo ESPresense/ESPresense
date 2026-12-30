@@ -84,8 +84,9 @@ bool LED::setColor(uint8_t p_red, uint8_t p_green, uint8_t p_blue, uint8_t p_whi
  */
 bool LED::setWhite(uint8_t p_white) {
     //Log.printf("LED::setWhite(%d)\n", p_white);
-    if (!LED::setColor(255, 255, 255) && !LED::setBrightness(p_white)) return false;
-    return true;
+    bool changed = LED::setColor(255, 255, 255);
+    changed |= LED::setBrightness(p_white);
+    return changed;
 }
 
 /**
