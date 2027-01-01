@@ -4,6 +4,9 @@
 #include <cstring>
 #include <string>
 
+#ifdef SHELLY_GEN4
+#include "BL0942.h"
+#endif
 #include "CSE7766.h"
 #include "Settings.h"
 #include "driver/uart.h"
@@ -35,6 +38,19 @@ bool bl0937 = true;
 bool cse = false;  // CSE7766: serial frames on rxPin instead of pulses
 int rxPin = -1;
 constexpr uart_port_t CSE_UART = UART_NUM_1;
+#ifdef SHELLY_GEN4
+// The Gen4 plugs' BL0942 shares the CSE7766 path (cse is true for both), but has to be asked for
+// each frame on txPin, and its counts are divided by the board's references.
+bool bl0942 = false;
+int txPin = UART_PIN_NO_CHANGE;
+size_t frameSize = 24;
+float voltageRef = 0, currentRef = 0;
+bool decode(const uint8_t* f, CseReading& r) { return bl0942 ? blDecode(f, voltageRef, currentRef, r) : cseDecode(f, r); }
+#else
+constexpr int txPin = UART_PIN_NO_CHANGE;
+constexpr size_t frameSize = 24;
+bool decode(const uint8_t* f, CseReading& r) { return cseDecode(f, r); }
+#endif
 bool selInverted = false;
 int cfPin = -1, cf1Pin = -1, selPin = -1;
 float powerMult = 0, currentMult = 0, voltageMult = 0;  // per Hz (ESPHome's hlw8012 formulas)
@@ -68,13 +84,28 @@ bool pubValue(const char* name, double v, int decimals) {
 }  // namespace
 
 void ConnectToWifi(bool updating) {
-    std::string text = Settings::json("power", "{}", "Power monitor", {{"rx", PinUse::Input}, {"cf", PinUse::Input}, {"cf1", PinUse::Input}, {"sel", PinUse::Output}});
+    std::string text = Settings::json("power", "{}", "Power monitor", {{"rx", PinUse::Input},
+#ifdef SHELLY_GEN4
+        {"tx", PinUse::Output},
+#endif
+        {"cf", PinUse::Input}, {"cf1", PinUse::Input}, {"sel", PinUse::Output}});
     DynamicJsonDocument cfg(text.size() * 2 + 128);
     enabled = false;
     if (deserializeJson(cfg, text) || !cfg.is<JsonObject>()) return;
     std::string model = cfg["model"] | "";
     cse = model == "cse7766";
     rxPin = cfg["rx"] | -1;
+#ifdef SHELLY_GEN4
+    bl0942 = model == "bl0942";
+    if (bl0942) {
+        cse = true;
+        frameSize = BL0942_FRAME;
+        txPin = cfg["tx"] | -1;
+        voltageRef = cfg["voltage_reference"] | 15883.34116f;  // ESPHome's bl0942 defaults
+        currentRef = cfg["current_reference"] | 251065.6814f;
+        if (txPin < 0 || voltageRef <= 0 || currentRef <= 0) return;
+    }
+#endif
     if (cse) {
         if (rxPin < 0) return;
         energyWs = savedWs = toFloat(Settings::slurp(ENERGY_FILE)) * 3600000.0;
@@ -120,24 +151,36 @@ void setupCse() {
     c.stop_bits = UART_STOP_BITS_1;
     c.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
     c.source_clk = UART_SCLK_DEFAULT;
+#ifdef SHELLY_GEN4
+    if (bl0942) {
+        c.baud_rate = 9600;
+        c.parity = UART_PARITY_DISABLE;
+    }
+#endif
     if (uart_driver_install(CSE_UART, 256, 0, 0, nullptr, 0) != ESP_OK || uart_param_config(CSE_UART, &c) != ESP_OK
-        || uart_set_pin(CSE_UART, UART_PIN_NO_CHANGE, rxPin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) {
+        || uart_set_pin(CSE_UART, txPin, rxPin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) {
         Log.println("Power: CSE7766 UART setup failed");
         enabled = false;
     }
+#ifdef SHELLY_GEN4
+    if (enabled && bl0942) {
+        gpio_pullup_en((gpio_num_t)rxPin);  // the BL0942's TX needs it
+        uart_write_bytes(CSE_UART, BL0942_RESET, sizeof(BL0942_RESET));
+    }
+#endif
 }
 
 // Drain the UART; every valid frame adds to this window's sums and to energy.
 void readCse() {
     uint8_t b;
     while (uart_read_bytes(CSE_UART, &b, 1, 0) == 1) {
-        if (frameLen == sizeof(frameBuf)) {
-            memmove(frameBuf, frameBuf + 1, sizeof(frameBuf) - 1);
+        if (frameLen == frameSize) {
+            memmove(frameBuf, frameBuf + 1, frameSize - 1);
             frameLen--;
         }
         frameBuf[frameLen++] = b;
         CseReading r;
-        if (frameLen < sizeof(frameBuf) || !cseDecode(frameBuf, r)) continue;
+        if (frameLen < frameSize || !decode(frameBuf, r)) continue;
         frameLen = 0;
         sumV += r.voltage;
         sumI += r.current;
@@ -183,6 +226,9 @@ void Loop() {
         }
         sumV = sumI = sumP = 0;
         frames = 0;
+#ifdef SHELLY_GEN4
+        if (bl0942) uart_write_bytes(CSE_UART, BL0942_REQUEST, sizeof(BL0942_REQUEST));
+#endif
     } else {
     uint32_t cf = cfPulses.exchange(0), cf1 = cf1Pulses.exchange(0);
     power = cf / secs * powerMult;

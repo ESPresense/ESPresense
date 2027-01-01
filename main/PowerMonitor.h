@@ -10,6 +10,9 @@
 // A CSE7766 (Athom plugs) is {"model": "cse7766", "rx": 20} instead: it sends calibrated serial
 // frames (4800 8E1) on one pin, so it needs no calibration values. On an ESP32-C3, GPIO 20 is the
 // UART console pin, so use the esp32c3-cdc build.
+// The Shelly build also reads a BL0942 (Gen4 plugs): {"model": "bl0942", "rx": 19, "tx": 18,
+// "voltage_reference": 25169.8, "current_reference": 248840.3}, with the references meaning what
+// they do in ESPHome's bl0942. Set it with a template; the hardware page doesn't list it.
 // Publishes power (W), voltage (V), current (A) and energy (kWh, kept across reboots) every 10 s.
 namespace PowerMonitor {
 void ConnectToWifi(bool updating);

@@ -24,6 +24,11 @@ namespace Settings {
 namespace {
 
 constexpr const char* BASE = "/spiffs";
+#ifdef SHELLY_GEN4
+constexpr const char* PARTITION = "fs_0";
+#else
+constexpr const char* PARTITION = "spiffs";
+#endif
 constexpr const char* MASKED_PASSWORD = "***###***";
 constexpr const char* CONTENT_JSON = "application/json; charset=utf-8";
 
@@ -378,13 +383,13 @@ void begin() {
     Log.printf("ADC1 GPIO mask: 0x%08lx%08lx\n", (unsigned long)(pinRules.adc1 >> 32), (unsigned long)pinRules.adc1);
     esp_vfs_spiffs_conf_t conf = {};
     conf.base_path = BASE;
-    conf.partition_label = "spiffs";
+    conf.partition_label = PARTITION;
     conf.max_files = 4;
     conf.format_if_mount_failed = true;
     esp_err_t err = esp_vfs_spiffs_register(&conf);
     if (err != ESP_OK) Log.printf("SPIFFS mount failed: %s\n", esp_err_to_name(err));
     // Losing power during a save can damage other settings. Better to lose them all (the node opens its hotspot).
-    else if (esp_spiffs_check("spiffs") != ESP_OK) esp_spiffs_format("spiffs");
+    else if (esp_spiffs_check(PARTITION) != ESP_OK) esp_spiffs_format(PARTITION);
 }
 
 std::string slurp(const std::string& fn) {
@@ -407,7 +412,7 @@ bool spurt(const std::string& fn, const std::string& content) {
     if (w == content.size() && closed) return true;
     // Damaged, not full (ENOSPC): reformat and save again, once per boot in case the flash is dead.
     static bool reformatted = false;
-    return errno == EIO && !std::exchange(reformatted, true) && esp_spiffs_format("spiffs") == ESP_OK && spurt(fn, content);
+    return errno == EIO && !std::exchange(reformatted, true) && esp_spiffs_format(PARTITION) == ESP_OK && spurt(fn, content);
 }
 
 bool exists(const std::string& fn) {

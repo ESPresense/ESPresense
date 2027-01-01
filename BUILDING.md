@@ -12,7 +12,7 @@ git clone -b v5.4.4 --recursive https://github.com/espressif/esp-idf ~/esp/esp-i
 ```
 
 `build.sh <env>` picks the chip target and sdkconfig fragments for a firmware variant
-(`esp32`, `esp32c3`, `esp32c3-cdc`, `esp32c6`, `esp32s3`, `*-verbose`, ...); `envs.cmake` maps the variant to compile definitions. Anything after the
+(`esp32`, `esp32c3`, `esp32c3-cdc`, `esp32c6`, `esp32c6-shelly`, `esp32s3`, `*-verbose`, ...); `envs.cmake` maps the variant to compile definitions. Anything after the
 variant name is passed to `idf.py`.
 
 ## Flashing and monitoring
@@ -23,6 +23,34 @@ variant name is passed to `idf.py`.
 ```
 
 The `-cdc` variants add `sdkconfig.cdc`, which routes the console over the native USB.
+
+## Shelly Gen4
+
+`esp32c6-shelly` is for Shelly Gen4 devices (ESP32-C6, 8 MB) that already run converted firmware
+such as ESPHome: it matches Shelly's flash layout (`partitions_shelly_gen4.csv`), which an OTA
+can't change. The plain `esp32c6` build doesn't run there. Stock Shelly firmware only accepts its
+own package format, so it can't install this image directly. Everything Shelly-specific is behind
+`SHELLY_GEN4` (`envs.cmake`), so other builds don't change.
+
+Board template for the Plug US Gen4:
+
+```json
+{
+  "name": "Shelly Plug US Gen4",
+  "chip": "esp32c6",
+  "settings": {
+    "outputs": [{"name": "Relay", "pin": 4, "type": "output", "power_on": "restore", "input": 1}],
+    "inputs": [{"name": "Button", "pin": 7, "type": "pullup_inverted", "role": "button"}],
+    "leds": [{"type": "grb", "pin": 6, "count": 12, "control": "status"}],
+    "power": {"model": "bl0942", "rx": 19, "tx": 18, "voltage_reference": 25169.8, "current_reference": 248840.3}
+  }
+}
+```
+
+The hardware page doesn't list the BL0942 power meter, so set it with the template. Saving that page
+keeps it.
+
+Stock firmware's overpower, overcurrent, overvoltage and overheating cutoffs have no equivalent here.
 
 ## Firmware size budget
 

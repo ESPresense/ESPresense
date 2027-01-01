@@ -11,6 +11,7 @@
 #include "Network.h"
 #include "Settings.h"
 #include "TeleJson.h"
+#include "Updater.h"
 #include "defaults.h"
 #include "globals.h"
 #include "mqtt.h"
@@ -291,6 +292,11 @@ esp_err_t onRestart(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain");
     httpd_resp_send(req, "Restarting...", HTTPD_RESP_USE_STRLEN);
     delay(100);
+#ifdef SHELLY_GEN4
+    // Its bootloader rolls back an image not yet marked valid, and setting up WiFi from the hotspot
+    // restarts here before setupNetwork() has marked it.
+    Updater::MarkOtaSuccess();
+#endif
     esp_restart();
     return ESP_OK;
 }
