@@ -222,6 +222,9 @@ std::string modelNumber = "ESPresense";
 uint16_t hrValHandle = 0;
 int peripheralConns = 0;
 bool advertising = false;
+// GAP appearance 0x03C1 = Keyboard. Advertised and exposed by the GAP service; the spec requires
+// the two to agree.
+constexpr uint16_t kAppearance = 0x03C1;
 
 const ble_uuid16_t uHrm = BLE_UUID16_INIT(0x180D), uHrMeas = BLE_UUID16_INIT(0x2A37);
 const ble_uuid16_t uDevInfo = BLE_UUID16_INIT(0x180A), uManuf = BLE_UUID16_INIT(0x2A29), uAppearance = BLE_UUID16_INIT(0x2A01), uModel = BLE_UUID16_INIT(0x2A24);
@@ -415,6 +418,7 @@ void Init(const char* deviceName, AdvertCallback cb) {
     ble_svc_gap_init();
     ble_svc_gatt_init();
     ble_svc_gap_device_name_set(deviceName);
+    ble_svc_gap_device_appearance_set(kAppearance);
     ble_gatts_count_cfg(services);
     ble_gatts_add_svcs(services);
     ble_store_config_init();
@@ -572,11 +576,17 @@ bool AdvertiseConnectable() {
     StopAdvertising();
     struct ble_hs_adv_fields f = {};
     f.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    ble_uuid16_t hrm = BLE_UUID16_INIT(0x180D);
-    f.uuids16 = &hrm;
-    f.num_uuids16 = 1;
+    // Heart Rate (0x180D) is what Apple Watch pairs with. Samsung One UI 7+ hides "unsupported" LE
+    // devices from Bluetooth settings and a Heart Rate appearance alone didn't get past it (#1849), so
+    // the advert also lists HID (0x1812) with the Keyboard appearance, as irk-capture does. The GATT
+    // table has no HID service, and Enrollment drops the link as soon as it has the IRK.
+    ble_uuid16_t uuids[] = {BLE_UUID16_INIT(0x180D), BLE_UUID16_INIT(0x1812)};
+    f.uuids16 = uuids;
+    f.num_uuids16 = 2;
     f.uuids16_is_complete = 1;
     f.slave_itvl_range = (uint8_t*)"\x06\x00\x12\x00";
+    f.appearance = kAppearance;
+    f.appearance_is_present = 1;
     if (ble_gap_adv_set_fields(&f) != 0) return false;
     struct ble_hs_adv_fields rsp = {};
     const char* name = ble_svc_gap_device_name();
