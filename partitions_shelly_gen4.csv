@@ -1,0 +1,7 @@
+# Stock Shelly Gen4 layout (table at 0x10000). Settings live in fs_0.
+# Name,   Type, SubType, Offset,   Size
+otadata,  data, ota,     0x11000,  0x2000,
+nvs,      data, nvs,     0x14000,  0xc000,
+app_0,    app,  ota_0,   0x20000,  0x300000,
+fs_0,     data, spiffs,  0x320000, 0xe0000,
+app_1,    app,  ota_1,   0x400000, 0x300000,

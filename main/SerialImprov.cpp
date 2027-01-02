@@ -9,6 +9,7 @@
 #include "Network.h"
 #include "SerialImprovPackets.h"
 #include "Settings.h"
+#include "Updater.h"
 #include "defaults.h"
 #include "globals.h"
 #include "sdkconfig.h"
@@ -266,6 +267,10 @@ void parseWiFiCommand(char* data) {
     spurt("/wifi-ssid", ssid);
     spurt("/wifi-password", password);
 
+#ifdef SHELLY_GEN4
+    // As in HttpWebServer's onRestart. Read back: saving the password can reformat and lose the SSID.
+    if (Settings::slurp("/wifi-ssid") == ssid && Settings::slurp("/wifi-password") == password) Updater::MarkOtaSuccess();
+#endif
     esp_restart();
 }
 

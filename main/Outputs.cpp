@@ -7,6 +7,7 @@
 #include "Inputs.h"
 #include "OutputLogic.h"
 #include "Settings.h"
+#include "driver/gpio.h"
 #include "globals.h"
 #include "mqtt.h"
 #include "string_utils.h"
@@ -95,6 +96,9 @@ void ConnectToWifi(bool updating) {
             o.set(outputPowerOnState(o.powerOn, last));
         }
         pinMode(o.pin, OUTPUT);
+#ifdef SHELLY_GEN4
+        gpio_hold_dis((gpio_num_t)o.pin);  // stock firmware leaves its relay pad held across an OTA
+#endif
     }
 }
 

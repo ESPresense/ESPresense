@@ -16,6 +16,10 @@ else()
   list(APPEND FW_DEFS USE_ETHERNET)
 endif()
 
+if(FW_ENV MATCHES "-shelly$")
+  list(APPEND FW_DEFS SHELLY_GEN4)
+endif()
+
 # VERSION / BRANCH / RUN_ID come from CI: -DFW_VERSION=v4.1.0 -DFW_BRANCH=main -DFW_RUN_ID=40676895203
 if(FW_VERSION)
   list(APPEND FW_DEFS "VERSION=\"${FW_VERSION}\"")
