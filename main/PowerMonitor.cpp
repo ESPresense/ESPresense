@@ -136,7 +136,7 @@ void ConnectToWifi(bool updating) {
     enabled = true;
 }
 
-// CSE7766 frame state: a sliding 24-byte window over the serial stream, and per-window sums.
+// Serial frame state: a sliding window of frameSize bytes over the stream, and per-window sums.
 uint8_t frameBuf[24];
 size_t frameLen = 0;
 double sumV = 0, sumI = 0, sumP = 0;

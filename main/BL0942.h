@@ -7,7 +7,7 @@
 // BL0942 (Shelly Gen4 plugs), 9600 8N1: answers the request 58 AA with a 23-byte frame, all
 // values little-endian. Decoding and the references follow ESPHome's bl0942 component.
 //   [0] 0x55  [1..3] I rms  [4..6] V rms  [7..9] I fast rms  [10..12] power (signed)
-//   [13..15] CF pulse count  [16..17] period  [18..21] status  [22] ~(0x58 + sum of 0..21)
+//   [13..15] CF pulse count  [16..17] period  [19] status  [22] ~(0x58 + sum of 0..21)
 // The chip isn't calibrated: readings are counts, divided by the board's references.
 // No hardware here, so it runs in the host tests.
 

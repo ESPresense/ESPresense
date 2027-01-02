@@ -72,6 +72,7 @@ Pure logic, no MCU.
 | `test_native_bthome` | BTHome v1 and v2 object decoding; bad and encrypted frames rejected (#2695) |
 | `test_native_govee_h5105` | Govee H5105 temperature, humidity and battery from captured packets (#2695) |
 | `test_native_cse7766` | CSE7766 frame decoding (Athom plugs) |
+| `test_native_bl0942` | BL0942 frame decoding (Shelly Gen4 plugs) |
 | `test_native_ahtx0` | AHT20 calibration status after a NACK (#2680) — the driver compiled against host stubs |
 
 ### KSensor beacon check
@@ -176,8 +177,8 @@ When a HIL step fails, its exit code says which check tripped:
   `main` or the nightly cron catches it afterwards. Even those only fail on a median drop of more
   than 25%, so a slow leak can pass both. A soaked PR runs 4 h and can fail on exit 8 like any
   other long run.
-- **`-cdc` variants are never flashed.** All three compile and are size-checked in CI, and no
-  board in the rack runs them. A USB-console-only regression would ship.
+- **`-cdc` and `-shelly` variants are never flashed.** All four compile and are size-checked in CI,
+  and no board in the rack runs them. A USB-console-only or Shelly-only regression would ship.
 - **`-verbose` variants get no automatic HIL.** `.crow/hil-verbose.yml` is `event: manual`
   only, because of the log volume. `esp32c6-verbose` is additionally `failure: ignore`.
 - **One board per chip.** HIL proves "this chip family boots," not "your board boots." #2244 was

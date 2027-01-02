@@ -178,6 +178,9 @@ esp_err_t postTemplate(httpd_req_t* req) {
     esp_err_t rc = sendJsonDoc(req, out);
     if (restart) {
         delay(100);
+#ifdef SHELLY_GEN4
+        Updater::MarkOtaSuccess();  // as in onRestart: this also runs from the setup hotspot
+#endif
         esp_restart();
     }
     return rc;
