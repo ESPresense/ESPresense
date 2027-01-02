@@ -9,6 +9,7 @@
 #include "Network.h"
 #include "SerialImprovPackets.h"
 #include "Settings.h"
+#include "Updater.h"
 #include "defaults.h"
 #include "globals.h"
 #include "sdkconfig.h"
@@ -266,6 +267,9 @@ void parseWiFiCommand(char* data) {
     spurt("/wifi-ssid", ssid);
     spurt("/wifi-password", password);
 
+#ifdef SHELLY_GEN4
+    Updater::MarkOtaSuccess();  // as in HttpWebServer's onRestart
+#endif
     esp_restart();
 }
 
