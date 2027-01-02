@@ -268,7 +268,8 @@ void parseWiFiCommand(char* data) {
     spurt("/wifi-password", password);
 
 #ifdef SHELLY_GEN4
-    Updater::MarkOtaSuccess();  // as in HttpWebServer's onRestart
+    // As in HttpWebServer's onRestart. Read back: saving the password can reformat and lose the SSID.
+    if (Settings::slurp("/wifi-ssid") == ssid && Settings::slurp("/wifi-password") == password) Updater::MarkOtaSuccess();
 #endif
     esp_restart();
 }
