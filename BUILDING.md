@@ -32,6 +32,9 @@ can't change. The plain `esp32c6` build doesn't run there. Stock Shelly firmware
 own package format, so it can't install this image directly. Everything Shelly-specific is behind
 `SHELLY_GEN4` (`envs.cmake`), so other builds don't change.
 
+It has only been tested on the Shelly Plug US Gen4. Check the flash layout of any other Gen4 model
+before installing it there.
+
 After installing it, save WiFi or a template from the node's hotspot before it restarts. Until then,
 or until it joins WiFi, any restart (a power cut, the hotspot's 5 minute timeout) boots the previous
 firmware again.
